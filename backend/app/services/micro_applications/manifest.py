@@ -120,9 +120,10 @@ def load_package(raw_files: list[tuple[str, bytes]]) -> Package:
         return pkg
     pkg.manifest = manifest
     _semantic(pkg, manifest)
-    from app.services.micro_applications import content
+    from app.services.micro_applications import content, page_check
 
     pkg.seeds = content.check(pkg, manifest)
+    page_check.check(pkg)
     return pkg
 
 

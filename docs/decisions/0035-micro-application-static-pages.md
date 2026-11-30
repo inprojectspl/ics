@@ -26,7 +26,11 @@ needs nothing ICS does not already allow HTML bundles:
   (with `'unsafe-hashes'`) to that response's `script-src`. Only code
   written in the released page runs; a script injected at run time (an XSS
   in the app's own rendering) still does not, which `'unsafe-inline'` would
-  allow.
+  allow. A page adds at most 40 hashes and URLs (script blocks first): each
+  is about 55 bytes and a reverse proxy refuses response headers over its
+  buffer (nginx: 4 KiB by default). The plan warns about a page past that
+  (`page_inline_code_large`) and about scripts from other hosts
+  (`page_script_blocked`).
 - **CDN scripts by exact URL.** A `<script src>` on a trusted CDN host
   (`ICS_MICROAPPS_TRUSTED_CDN_HOSTS`, by default the hosts HTML bundles
   trust) is allowed as that path only, not the whole host, so another
@@ -45,7 +49,10 @@ needs nothing ICS does not already allow HTML bundles:
 - **Serving.** Pages send `Referer` as `strict-origin-when-cross-origin`
   (other sites see the app's origin, never a path or a share token in the
   query); static files carry an `ETag` from the release and the path and
-  answer `304` without fetching the file from ICS; more file types get
+  answer `304` without fetching the file from ICS; the broker keeps
+  recently used release files in memory (`ICS_MICROAPPS_STATIC_CACHE_BYTES`,
+  64 MiB), the person's right to the app still checked on every request;
+  package files are written and read with bounded concurrency; more file types get
   their MIME type (fonts, audio, video, AVIF, GeoJSON, Markdown, PDF, wasm).
 
 ## Consequences

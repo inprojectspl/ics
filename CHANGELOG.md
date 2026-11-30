@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exact URL, and styles and fonts may come from those hosts. A package holds up to 500 files and 64
   MiB in `public/` (the rest keeps 5 MiB; `public_too_large`). An app may have no collections, take
   its document view from a Markdown file (`"document": {"file": "public/report.md"}`) and give
-  `defaultRoles` to everyone who can open it (`app_changes` area `default_role`). Pages send their
-  origin as `Referer` (tile servers need it), static files carry an `ETag` and answer `304`, and
-  fonts, audio, video, AVIF, GeoJSON, Markdown, PDF and wasm get their MIME type. Example
-  `examples/microapps/report`.
+  `defaultRoles` to everyone who can open it (`app_changes` area `default_role`). The plan warns
+  about scripts the page policy blocks (`page_script_blocked`, `page_inline_code_large`). Pages send
+  their origin as `Referer` (tile servers need it), static files carry an `ETag` and answer `304`,
+  the broker keeps recently used release files in memory (`ICS_MICROAPPS_STATIC_CACHE_BYTES`, 64
+  MiB), package files are stored with bounded concurrency, and fonts, audio, video, AVIF, GeoJSON,
+  Markdown, PDF and wasm get their MIME type. Example `examples/microapps/report`.
 - `GET /api/projects/{slug}/members`: the people of a project (role, invitation and acceptance
   dates) without its documents, for any member; ics-mcp `ics_project_members` uses it.
 - Micro-application pages may load images and media from any `https:` host, use inline styles and

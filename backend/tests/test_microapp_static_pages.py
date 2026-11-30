@@ -106,3 +106,18 @@ async def test_a_document_file_is_read_from_the_release(monkeypatch):
     assert await document._file_view(None, None, None, "public/x.md") == {  # type: ignore[arg-type]
         "error": "document_file_missing"
     }
+
+
+def test_the_plan_warns_about_scripts_the_page_policy_blocks():
+    page = (
+        b'<script src="https://evil.example/x.js"></script>'
+        b'<script src="//cdnjs.cloudflare.com/x/1/x.js"></script>'
+        + b"".join(b'<b onclick="f()">x</b>' for _ in range(41))
+    )
+    pkg = manifest.load_package(_report(extra={"public/index.html": page}))
+    assert pkg.ok
+    warned = {(d.code, d.file) for d in pkg.diagnostics if d.severity == "warning"}
+    assert ("page_script_blocked", "public/index.html") in warned
+    assert ("page_inline_code_large", "public/index.html") in warned
+    blocked = [d.message for d in pkg.diagnostics if d.code == "page_script_blocked"]
+    assert len(blocked) == 1 and "evil.example" in blocked[0]
