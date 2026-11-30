@@ -125,9 +125,11 @@ test("the page CSP keeps scripts local and opens only the declared connect hosts
   const plain = contentSecurityPolicy({ frontend: { entry: "public/index.html" } });
   assert.match(plain, /script-src 'self';/);
   assert.match(plain, /img-src 'self' data: blob: https:;/);
-  assert.match(plain, /style-src 'self' 'unsafe-inline';/);
+  assert.match(plain, /style-src 'self' 'unsafe-inline' https:\/\/cdn\.jsdelivr\.net /);
+  assert.match(plain, /font-src 'self' data: https:\/\/cdn\.jsdelivr\.net /);
   assert.match(plain, /worker-src 'self' blob:;/);
-  assert.ok(plain.endsWith("connect-src 'self'"));
+  assert.match(plain, /connect-src 'self';/);
+  assert.match(plain, /frame-ancestors 'none'/);
   const map = contentSecurityPolicy({ frontend: { entry: "public/index.html", connect: ["tiles.openfreemap.org", "*.maptiler.com"] } });
-  assert.ok(map.endsWith("connect-src 'self' https://tiles.openfreemap.org https://*.maptiler.com"));
+  assert.match(map, /connect-src 'self' https:\/\/tiles\.openfreemap\.org https:\/\/\*\.maptiler\.com;/);
 });

@@ -77,6 +77,8 @@ def _areas(m: dict[str, Any]) -> dict[str, dict[str, Any]]:
     frontend = m.get("frontend") or {}
     return {
         "role": m.get("roles") or {},
+        # Roles everyone who opens the app holds: a change reaches every visitor.
+        "default_role": {r: r for r in m.get("defaultRoles", [])},
         "permission": m.get("permissions") or {},
         "endpoint": {e["name"]: e for e in m.get("endpoints", [])},
         "capability": m.get("capabilities") or {},
@@ -100,7 +102,7 @@ _DETAIL: dict[str, Detail] = {
 
 def manifest_changes(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, str]]:
     """Changes from `old` to `new`, by area in a stable order: roles,
-    permissions, endpoints, capabilities, collections, realtime channels,
+    default roles, permissions, endpoints, capabilities, collections, realtime channels,
     external hosts, settings."""
     before, after = _areas(old), _areas(new)
     return [

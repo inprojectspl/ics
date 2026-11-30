@@ -3,7 +3,7 @@
   "$id": "urn:ics:microapp:manifest:v1alpha1",
   "title": "ICS micro_application manifest v1alpha1",
   "description": "Manifest of an ICS micro-application (ics.microapp/v1alpha1). This schema checks structure; the semantic validator (backend/app/services/micro_applications/manifest.py) enforces the rules listed in $comment.",
-  "$comment": "Validation has two stages. This schema validates structure and a small author-schema language. A bounded semantic validator must additionally enforce reserved system field names; collection, field, permission (including roles; every permission in a role) and capability references; realtime channel permissions; enum/default membership and field-default constraints; min/max order; decimal precision/scale and safe integer policy; schemaMin <= schemaMax; required/properties and path/params agreement; unique route/name and equivalent parameterized-route checks; GET requires transaction=read_only, and every read_only transaction may resolve only read capabilities; writeFields/returnFields/allowedValues/conditions consistency; immutable system fields; handler files and path normalization/symlinks; public-directory isolation; maxDepth, total nodes, serialized bytes and resource quotas; actual permissions and plan/apply authorization. Arrays require items and maxItems <= 200 at every level; these local bounds do not replace semantic maxDepth and cumulative-size checks. Use an explicit FormatChecker or equivalent for uuid/date/date-time defaults; JSON Schema format is otherwise only annotation in common validators. All $ref values in this document are local. Manifest-provided $ref/pattern/custom keywords are rejected in input/output schemas. Arbitrary composite defaults, SQL defaults and migrations are outside v1alpha1.",
+  "$comment": "Validation has two stages. This schema validates structure and a small author-schema language. A bounded semantic validator must additionally enforce reserved system field names; collection, field, permission (including roles; every permission in a role) and capability references; realtime channel permissions; defaultRoles and the document view naming declared roles, endpoints and files; enum/default membership and field-default constraints; min/max order; decimal precision/scale and safe integer policy; schemaMin <= schemaMax; required/properties and path/params agreement; unique route/name and equivalent parameterized-route checks; GET requires transaction=read_only, and every read_only transaction may resolve only read capabilities; writeFields/returnFields/allowedValues/conditions consistency; immutable system fields; handler files and path normalization/symlinks; public-directory isolation; maxDepth, total nodes, serialized bytes and resource quotas; actual permissions and plan/apply authorization. Arrays require items and maxItems <= 200 at every level; these local bounds do not replace semantic maxDepth and cumulative-size checks. Use an explicit FormatChecker or equivalent for uuid/date/date-time defaults; JSON Schema format is otherwise only annotation in common validators. All $ref values in this document are local. Manifest-provided $ref/pattern/custom keywords are rejected in input/output schemas. Arbitrary composite defaults, SQL defaults and migrations are outside v1alpha1.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -88,7 +88,7 @@
               "$ref": "#/$defs/collection"
             }
           },
-          "minProperties": 1
+          "minProperties": 0
         }
       },
       "required": [
@@ -114,17 +114,30 @@
       "uniqueItems": true
     },
     "document": {
-      "description": "The app's document view: a GET, read_only endpoint without path parameters returning {\"markdown\": string}. ICS runs it as the reader when an agent or a person reads the app as a document; render the app's content with its records (e.g. each item with its comments).",
+      "description": "The app's document view, how an agent or a person reads the app as a document. Either `endpoint`: a GET, read_only endpoint without path parameters returning {\"markdown\": string}, run as the reader (render the app's content with its records, e.g. each item with its comments); or `file`: a Markdown file of public/ for an app whose content is fixed in its page.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "endpoint": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^public/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\\.md$"
         }
       },
-      "required": [
-        "endpoint"
+      "oneOf": [
+        {
+          "required": [
+            "endpoint"
+          ]
+        },
+        {
+          "required": [
+            "file"
+          ]
+        }
       ]
     },
     "realtime": {
@@ -170,6 +183,16 @@
       },
       "maxProperties": 20,
       "minProperties": 1
+    },
+    "defaultRoles": {
+      "description": "Roles every person who can open the app holds without a grant: ICS users with any role on the asset and visitors of its share links. For apps everyone who opens them uses the same way (a report, a map, a catalogue); give other roles by grant.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,47}$"
+      },
+      "uniqueItems": true,
+      "maxItems": 20
     },
     "compatibility": {
       "type": "object",

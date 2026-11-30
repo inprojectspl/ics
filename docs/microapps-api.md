@@ -129,7 +129,7 @@ Notable answers: `401 app_session_required` (open the app through ICS), `403 for
 
 ### What a page may load
 
-Pages are served with a Content Security Policy ([ADR-0034](decisions/0034-micro-application-page-csp.md)): scripts only from the app's `public/` files (no CDN, no inline `<script>`), styles from `public/` and inline, images and media from the app and any `https:` host (map tiles), fonts from `public/` or `data:`, workers from `public/` or `blob:`. `fetch`, XHR and WebSocket reach the app's own origin and the hosts declared in the manifest:
+Pages are served with a Content Security Policy ([ADR-0034](decisions/0034-micro-application-page-csp.md), [ADR-0035](decisions/0035-micro-application-static-pages.md)): scripts from the app's `public/` files, the inline `<script>` blocks and `on*` attributes of the served HTML page (allowed by their hash, so a script injected at run time still does not run) and exact script URLs on the trusted CDN hosts (`ICS_MICROAPPS_TRUSTED_CDN_HOSTS`, by default the CDNs HTML bundles trust); styles from `public/`, inline and the trusted CDNs; images and media from the app and any `https:` host (map tiles); fonts from `public/`, `data:` and the trusted CDNs; workers from `public/` or `blob:`. Pages send only their origin as `Referer` to other sites, which tile servers such as OpenStreetMap require. Static files carry an `ETag` and answer `304` to a matching `If-None-Match`. `fetch`, XHR and WebSocket reach the app's own origin and the hosts declared in the manifest:
 
 ```json
 "frontend": {"entry": "public/index.html", "connect": ["tiles.openfreemap.org", "*.maptiler.com"]}
@@ -163,8 +163,9 @@ ics.realtime.on("error", (e) => {});
 
 | Limit | Value |
 |---|---|
-| Files in a package | 50 |
-| Package size | 5 MiB |
+| Files in a package | 500 |
+| Page files (`public/`) | 64 MiB |
+| Rest of the package (manifest, handlers, seeds, sources) | 5 MiB |
 | One handler | 256 KiB |
 | Collections | 20, with up to 40 fields and 8 indexes each |
 | Custom endpoints | 30 |

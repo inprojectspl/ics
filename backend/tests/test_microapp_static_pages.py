@@ -1,0 +1,108 @@
+"""Micro-applications whose content is fixed in their page (ADR-0035): no
+collections, a document view from a Markdown file, roles everyone who opens
+the app holds, and page files sized for maps and images."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.domain_errors import DomainError
+from app.services.micro_applications import access, document, limits, manifest, plan
+from app.services.micro_applications.changes import manifest_changes
+
+REPORT = Path(__file__).resolve().parents[2] / "examples" / "microapps" / "report"
+
+
+def _report(change=None, extra: dict[str, bytes] | None = None) -> list[tuple[str, bytes]]:
+    files = {
+        p.relative_to(REPORT).as_posix(): p.read_bytes() for p in REPORT.rglob("*") if p.is_file()
+    }
+    if change:
+        m = json.loads(files["microapp.json"])
+        change(m)
+        files["microapp.json"] = json.dumps(m).encode()
+    files.update(extra or {})
+    return list(files.items())
+
+
+def _codes(files) -> set[str]:
+    return {d.code for d in manifest.load_package(files).diagnostics}
+
+
+def test_a_page_without_data_passes_the_contract():
+    pkg = manifest.load_package(_report())
+    assert pkg.ok, [d.as_dict() for d in pkg.diagnostics]
+    assert pkg.manifest["database"]["collections"] == {}
+    assert pkg.manifest["document"] == {"file": "public/report.md"}
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda m: m.update(defaultRoles=["ghost"]), "role_unknown"),
+        (lambda m: m.update(document={"file": "public/missing.md"}), "document_file_missing"),
+        (lambda m: m.update(document={"file": "README.txt"}), "manifest_schema"),
+        (
+            lambda m: m.update(document={"endpoint": "x", "file": "public/report.md"}),
+            "manifest_schema",
+        ),
+    ],
+)
+def test_default_roles_and_document_files_are_checked(change, code):
+    assert code in _codes(_report(change))
+
+
+def test_page_files_and_code_have_separate_size_limits(monkeypatch):
+    monkeypatch.setitem(limits.LIMITS, "max_public_bytes", 10_000)
+    monkeypatch.setitem(limits.LIMITS, "max_package_bytes", 5000)
+    assert "public_too_large" in _codes(_report(extra={"public/map.webp": b"x" * 10_000}))
+    # The page may be larger than all the code together.
+    assert _codes(_report(extra={"public/map.webp": b"x" * 6000})) == set()
+    assert "package_too_large" in _codes(_report(extra={"README.md": b"x" * 5001}))
+    raw = [{"path": "public/map.webp", "content_base64": base64.b64encode(b"x" * 10_001).decode()}]
+    with pytest.raises(DomainError) as exc:
+        plan.decode_files(raw)
+    assert exc.value.code == "public_too_large"
+
+
+def test_a_package_may_carry_hundreds_of_files():
+    tiles = {f"public/tiles/{i}.webp": b"RIFF" for i in range(300)}
+    assert manifest.load_package(_report(extra=tiles)).ok
+
+
+def test_default_roles_come_with_opening_the_app():
+    release = SimpleNamespace(manifest=json.loads((REPORT / "microapp.json").read_text()))
+    held = access.with_default_roles({"x.y"}, release)
+    assert held == {"x.y", "role:reader"}
+    assert access.expand(held, release) == {"report.view"}
+    assert access.held_roles(held, release) == ["reader"]
+    assert access.with_default_roles(set(), None) == set()
+
+
+def test_a_change_of_default_roles_is_in_the_app_changes():
+    old = json.loads((REPORT / "microapp.json").read_text())
+    new = json.loads(json.dumps(old))
+    new["roles"]["editor"] = {"label": "Editor", "permissions": ["report.view"]}
+    new["defaultRoles"] = ["editor"]
+    got = {(c["area"], c["name"], c["change"]) for c in manifest_changes(old, new)}
+    assert ("default_role", "editor", "added") in got
+    assert ("default_role", "reader", "removed") in got
+
+
+async def test_a_document_file_is_read_from_the_release(monkeypatch):
+    from app.services.micro_applications import runtime
+
+    async def public_file(session, settings, release_id, path):
+        return b"# Office map\n" if path == "public/report.md" else None
+
+    monkeypatch.setattr(runtime, "public_file", public_file)
+    view = await document._file_view(None, None, None, "public/report.md")  # type: ignore[arg-type]
+    assert view == {"markdown": "# Office map\n"}
+    assert await document._file_view(None, None, None, "public/x.md") == {  # type: ignore[arg-type]
+        "error": "document_file_missing"
+    }

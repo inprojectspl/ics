@@ -333,7 +333,8 @@ and a `diagnostics` list of `{code, message, file, pointer, severity}`.
 | `content_required` | 400 | A file needs exactly one of `content_text` or `content_base64`. |
 | `base64_invalid` | 400 | `content_base64` is not valid base64. |
 | `package_too_many_files` | 413 | More files than the contract allows. |
-| `package_too_large` | 413 | The package exceeds the contract's byte limit. |
+| `package_too_large` | 413 | The files outside `public/` exceed the contract's byte limit. |
+| `public_too_large` | 413 | The page files (`public/`) exceed the contract's byte limit. |
 | `manifest_invalid` | 400 | The package or `microapp.json` breaks the contract; see `diagnostics`. |
 | `destructive_change` | 400 | The new data model removes or changes existing tables or fields (v1 is additive only). |
 | `schema_incompatible` | 400 | The release does not support the target schema version, or a transitional release is needed first. |

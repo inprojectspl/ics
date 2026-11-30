@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - First public release.
+- Micro-applications publish pages generated in one file (ADR-0035). A page with inline `<script>`
+  blocks and `on*` attributes runs as written: the broker allows each by its SHA-256 in that page's
+  CSP, so injected script still does not run; `<script src>` on a trusted CDN
+  (`ICS_MICROAPPS_TRUSTED_CDN_HOSTS`, by default the hosts HTML bundles trust) is allowed by its
+  exact URL, and styles and fonts may come from those hosts. A package holds up to 500 files and 64
+  MiB in `public/` (the rest keeps 5 MiB; `public_too_large`). An app may have no collections, take
+  its document view from a Markdown file (`"document": {"file": "public/report.md"}`) and give
+  `defaultRoles` to everyone who can open it (`app_changes` area `default_role`). Pages send their
+  origin as `Referer` (tile servers need it), static files carry an `ETag` and answer `304`, and
+  fonts, audio, video, AVIF, GeoJSON, Markdown, PDF and wasm get their MIME type. Example
+  `examples/microapps/report`.
 - `GET /api/projects/{slug}/members`: the people of a project (role, invitation and acceptance
   dates) without its documents, for any member; ics-mcp `ics_project_members` uses it.
 - Micro-application pages may load images and media from any `https:` host, use inline styles and

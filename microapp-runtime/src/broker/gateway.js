@@ -14,22 +14,20 @@ import { invokeHandler } from "./custom.js";
 import { RateLimiter } from "./ratelimit.js";
 import { HostResolver } from "./hosts.js";
 import { HttpError, SECURITY_HEADERS, canonical, etag, parseIfMatch, readJson, send, sendError } from "./http.js";
+import { DEFAULT_TRUSTED_CDN_HOSTS, PagePolicyCache, contentSecurityPolicy } from "./page-policy.js";
 import { ENTRY_COOKIE, LAUNCH_RE, SCRIPT_PATH, ShareContextScript, TOKEN_RE, cleanTarget, injectHead, isDocumentPath, readToken, recoveryPage, scriptTag, targetPath } from "./share-context.js";
 
 const LIMITS = { wallMs: 5000, cpuMs: 1000, queueMs: 1000, maxDbCalls: 20, maxResponseBytes: 256 * 1024, memoryBytes: 32 * 1024 * 1024, stackBytes: 512 * 1024 };
-// Scripts stay the app's own. Inline styles and images from any https host
-// (map tiles, avatars) are allowed, as in HTML bundles: the app runs on its
-// own origin, so neither reaches anything of ICS. Requests the script reads (fetch,
-// vector tiles) go only to the hosts the release declares in
-// `frontend.connect`, so every way out is visible in the version history.
-const CSP_BASE = "default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob: https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-
-/** The page CSP of a release: the base policy plus its declared hosts. */
-export function contentSecurityPolicy(manifest) {
-  const hosts = (manifest?.frontend?.connect ?? []).map((h) => ` https://${h}`).join("");
-  return `${CSP_BASE}; connect-src 'self'${hosts}`;
-}
-const MIME = { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", json: "application/json", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", ico: "image/x-icon", woff2: "font/woff2", txt: "text/plain; charset=utf-8" };
+// Kept here for callers and tests that import it from the gateway.
+export { contentSecurityPolicy };
+const MIME = {
+  html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8", json: "application/json", geojson: "application/geo+json", map: "application/json", txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8", csv: "text/csv; charset=utf-8", xml: "application/xml", wasm: "application/wasm", pdf: "application/pdf",
+  svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", ico: "image/x-icon",
+  woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf",
+  mp4: "video/mp4", webm: "video/webm", ogg: "audio/ogg", mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4",
+};
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
 
 /** A local path to land on after the sign-in; anything else is `/`. */
@@ -48,6 +46,8 @@ export class Gateway {
     this.runners = runners;
     this.limiter = limiter;
     this.shareScript = new ShareContextScript(ics);
+    this.trustedHosts = config.trustedCdnHosts?.length ? config.trustedCdnHosts : DEFAULT_TRUSTED_CDN_HOSTS;
+    this.pagePolicies = new PagePolicyCache({ trustedHosts: this.trustedHosts });
   }
 
   // Runs on the session cookie alone, before ICS is asked anything, so a
@@ -218,16 +218,29 @@ export class Gateway {
     if (rel.includes("..") || rel.includes("\\") || rel.includes("\0")) throw new HttpError(404, "not_found", "not found");
     const path = `public/${rel}`;
     if (!bundle.public_files.includes(path)) throw new HttpError(404, "not_found", "not found");
-    const file = await this.ics.publicFile(auth.release.id, path);
-    if (!file) throw new HttpError(404, "not_found", "not found");
     const ext = path.split(".").pop().toLowerCase();
     const isHtml = ext === "html" || ext === "htm";
+    // Files of a release never change: the release and the path name the content.
+    const tag = isHtml ? null : `"${auth.release.id}:${path}"`;
+    if (tag && rc.req.headers["if-none-match"] === tag) {
+      res.writeHead(304, { ...SECURITY_HEADERS, etag: tag, "cache-control": "private, max-age=60" });
+      res.end();
+      return;
+    }
+    const file = await this.ics.publicFile(auth.release.id, path);
+    if (!file) throw new HttpError(404, "not_found", "not found");
+    const sources = isHtml ? this.pagePolicies.sources(auth.release.id, path, file.bytes) : null;
     const headers = {
       ...SECURITY_HEADERS,
       "content-type": MIME[ext] ?? "application/octet-stream",
-      "content-security-policy": contentSecurityPolicy(bundle.manifest),
+      "content-security-policy": contentSecurityPolicy(bundle.manifest, { trustedHosts: this.trustedHosts, sources }),
       "cache-control": isHtml ? "no-store" : "private, max-age=60",
       "x-ics-release": auth.release.id,
+      // Tile servers (OpenStreetMap among them) refuse requests without a
+      // Referer; cross-origin it carries only the app's origin, never the
+      // path or a share token in the query.
+      "referrer-policy": "strict-origin-when-cross-origin",
+      ...(tag ? { etag: tag } : {}),
     };
     let bytes = file.bytes;
     if (isHtml && auth.share_context) {

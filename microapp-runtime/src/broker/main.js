@@ -35,6 +35,9 @@ const config = {
       .filter(([h, hex]) => h && /^[0-9a-f]{32}$/.test(hex ?? "")),
   ),
   publicIcsUrl: process.env.ICS_MICROAPPS_PUBLIC_ICS_URL || null,
+  // Hosts app pages may load styles, fonts and exact script URLs from; ICS
+  // HTML bundles trust the same CDNs (ICS_TRUSTED_CDN_HOSTS).
+  trustedCdnHosts: (process.env.ICS_MICROAPPS_TRUSTED_CDN_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean),
   runnerSockets: required("ICS_MICROAPPS_RUNNER_SOCKETS").split(",").filter(Boolean),
   maxConnections: Number(process.env.ICS_MICROAPPS_DB_MAX_CONNECTIONS ?? 24),
   idleSeconds: Number(process.env.ICS_MICROAPPS_IDLE_SECONDS ?? 600),

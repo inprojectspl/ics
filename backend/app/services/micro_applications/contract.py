@@ -97,10 +97,17 @@ PROCEDURE = [
     "'What fits and what does not' (no network in handlers, e-mail, scheduled jobs, file "
     "uploads, joins or full-text search; own logic in handlers within the limits section).",
     "Read this contract (all sections share contract_hash).",
-    "Write microapp.json, public/ (static UI, no inline scripts: CSP script-src 'self'; "
-    "inline styles and https images such as map tiles are allowed; list hosts the page "
-    "fetches from, e.g. vector tiles, in frontend.connect) and handlers/*.mjs only where "
-    "CRUD is not enough.",
+    "Write microapp.json, public/ (static UI; scripts run from public/, inline <script> "
+    "blocks and on* attributes of the page's HTML (allowed by hash) and exact script URLs "
+    "on the trusted CDNs (cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, ...); styles "
+    "and fonts also from those CDNs; images from any https host; list hosts the page "
+    "fetches from, e.g. vector tiles, in frontend.connect; up to 500 files, 64 MiB of "
+    "public/ for maps and images) and handlers/*.mjs only where CRUD is not enough.",
+    "A page whose content is fixed (a report, a map, a dashboard of given figures) needs "
+    'no collections and no handlers: "database": {"collections": {}}, the content in '
+    'public/, "document": {"file": "public/<name>.md"} with the same content as '
+    'Markdown, and "defaultRoles": ["<role>"] so everyone who can open the app '
+    "reads it without a grant.",
     "Start public/app.css from the template's: it carries the ICS palette (light and dark "
     "follow the system) and the classes for the header, cards, forms, buttons, lists, "
     "badges and empty states, so the app looks like part of ICS.",
@@ -110,7 +117,8 @@ PROCEDURE = [
     "and created_at to keep an imported record's identity and date) inserted once, when a "
     "release creates the collection. Plan the collections up front: rows cannot be seeded "
     "into a collection that already exists.",
-    'Always declare a document view ("document": {"endpoint": "<name>"}): a GET, read_only '
+    'Always declare a document view ("document": {"endpoint": "<name>"}, or {"file": ...} '
+    "for fixed content): a GET, read_only "
     'endpoint without path parameters returning {"markdown": string}. It renders the app\'s '
     "content as people see it, records filled in (each item with its comments, totals, "
     "states). ICS runs it as the reader; ics_asset_read returns it first, so this is how "

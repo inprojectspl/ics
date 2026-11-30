@@ -146,6 +146,19 @@ def _app_view_section(manifest: dict[str, Any], view: dict[str, Any]) -> list[st
     return [*lines, f"App view unavailable now (`{view.get('error', 'broker_error')}`).", ""]
 
 
+async def _file_view(
+    session: AsyncSession, settings: Settings, release_id: UUID, path: str
+) -> dict[str, Any]:
+    """The document view of an app whose content is fixed in its page: a
+    Markdown file of the release."""
+    from app.services.micro_applications import runtime
+
+    data = await runtime.public_file(session, settings, release_id, path)
+    if data is None:
+        return {"error": "document_file_missing"}
+    return {"markdown": data.decode("utf-8", errors="replace")}
+
+
 def _access_section(release: Any) -> list[str]:
     lines: list[str] = []
     roles = catalog.role_catalog(release)
@@ -211,7 +224,10 @@ async def render(
     release = await access.active_release(session, env)
     manifest: dict[str, Any] = release.manifest if release else {}
     whole = collection is None
-    has_view = whole and bool(manifest.get("document"))
+    doc_view: dict[str, Any] = manifest.get("document") or {}
+    has_view = whole and bool(doc_view)
+    # A view from a file is read here; only an endpoint runs in the broker.
+    runs_view = has_view and "endpoint" in doc_view
     # One broker call: the records and the app's view, under one authorization.
     exported, error = (
         await _broker(
@@ -222,7 +238,7 @@ async def render(
                 "collection": collection,
                 "limit": limit,
                 "cursor": cursor,
-                "document": has_view,
+                "document": runs_view,
             },
         )
         if release
@@ -237,11 +253,14 @@ async def render(
     collections: list[dict[str, Any]] = list(exported.get("collections") or [])
     await _name_authors(session, collections)
     app_view = exported.get("document") or {"error": error or "broker_error"}
+    if has_view and release is not None and "file" in doc_view:
+        app_view = await _file_view(session, settings, release.id, doc_view["file"])
     out: list[str] = []
     if whole and overview:
         view = await status.detail(session, settings, user, asset_id)
-        mine = sorted(access.expand(rights.grants, release))
-        my_roles = access.held_roles(rights.grants, release)
+        held = access.with_default_roles(rights.grants, release)
+        mine = sorted(access.expand(held, release))
+        my_roles = access.held_roles(held, release)
         description = (manifest.get("metadata") or {}).get("description")
         runtime = (view.get("runtime") or {}).get("state")
         active = view.get("active_release") or {}
@@ -284,7 +303,8 @@ async def render(
         "error": error,
         "app_view": (
             {
-                "endpoint": manifest["document"]["endpoint"],
+                "endpoint": doc_view.get("endpoint"),
+                "file": doc_view.get("file"),
                 "error": None if "markdown" in app_view else app_view.get("error"),
             }
             if has_view

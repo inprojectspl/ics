@@ -1,0 +1,23 @@
+{
+  "apiVersion": "ics.microapp/v1alpha1",
+  "kind": "micro_application",
+  "metadata": {
+    "title": "Office map",
+    "description": "A page with fixed content: a map of the offices. No data, no handlers; everyone who can open it reads it."
+  },
+  "frontend": {"entry": "public/index.html"},
+  "runtime": {"profile": "js-capabilities-v1", "sdkVersion": "1.0", "idleSeconds": 600},
+  "database": {"collections": {}},
+  "capabilities": {},
+  "endpoints": [],
+  "document": {"file": "public/report.md"},
+  "permissions": {
+    "report.view": {"label": "View the map"}
+  },
+  "roles": {
+    "reader": {"label": "Reader", "description": "Reads the page.", "permissions": ["report.view"]}
+  },
+  "defaultRoles": ["reader"],
+  "compatibility": {"schemaMin": 1, "schemaMax": 1},
+  "limitsRequested": {"wallMs": 5000, "maxDbCalls": 20, "maxResponseBytes": 262144}
+}

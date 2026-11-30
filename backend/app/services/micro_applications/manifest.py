@@ -18,42 +18,15 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from app.services.micro_applications.limits import LIMITS
 from app.services.micro_applications.package import check_paths
 
 CONTRACT_VERSION = "ics.microapp/v1alpha1"
 PROFILE = "js-capabilities-v1"
 SDK_VERSION = "1.0"
 # Part of every plan digest: a validator change invalidates older plans.
-VALIDATOR_VERSION = "2026-11-23.1"
+VALIDATOR_VERSION = "2026-11-30.1"
 MANIFEST_PATH = "microapp.json"
-
-# Platform limits of the v1alpha1 contract; a manifest may request less, never more.
-LIMITS: dict[str, int] = {
-    "max_files": 50,
-    "max_package_bytes": 5 * 1024 * 1024,
-    "max_handler_bytes": 256 * 1024,
-    "max_collections": 20,
-    "max_fields_per_collection": 40,
-    "max_indexes_per_collection": 8,
-    "max_endpoints": 30,
-    "max_json_field_bytes": 65536,
-    "max_string_length": 100_000,
-    "max_decimal_precision": 38,
-    "wall_ms": 5000,
-    "max_db_calls": 20,
-    "max_response_bytes": 262_144,
-    "js_cpu_ms": 1000,
-    "guest_heap_bytes": 32 * 1024 * 1024,
-    "min_idle_seconds": 60,
-    "max_idle_seconds": 3600,
-    "realtime_max_channels": 20,  # realtime (ADR-0032): enforced by the broker
-    "realtime_message_bytes": 64 * 1024,
-    "realtime_max_message_bytes": 128 * 1024,
-    "realtime_messages_per_second": 30,
-    "realtime_message_burst": 60,
-    "realtime_sockets_per_person": 20,
-    "realtime_subscriptions_per_socket": 50,
-}
 
 SYSTEM_FIELDS = ("id", "created_by", "created_at", "updated_at", "revision")
 READ_OPERATIONS = frozenset({"get", "list", "count", "groupCount"})
@@ -191,6 +164,11 @@ def _semantic(pkg: Package, m: dict[str, Any]) -> None:
             f"{perm} belongs to no role; add it to the role of the people who need it",
             pointer=f"/permissions/{perm}",
         )
+    for i, name in enumerate(m.get("defaultRoles", [])):
+        if name not in m["roles"]:
+            pkg.error(
+                "role_unknown", f"{name} is not a declared role", pointer=f"/defaultRoles/{i}"
+            )
 
     def field_known(coll: str, name: str, pointer: str, *, system_ok: bool = True) -> bool:
         if name in SYSTEM_FIELDS:

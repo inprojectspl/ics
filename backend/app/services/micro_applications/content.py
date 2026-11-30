@@ -54,6 +54,19 @@ def _check_document(pkg: Package, m: dict[str, Any]) -> None:
 
     if not m.get("document"):
         return
+    file = m["document"].get("file")
+    if file is not None:
+        data = pkg.files.get(file)
+        if data is None:
+            pkg.error(
+                "document_file_missing", "no such file in the package", pointer="/document/file"
+            )
+        else:
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                pkg.error("not_utf8", "must be UTF-8 text", file=file)
+        return
     ep = document_endpoint(m)
     pointer = "/document/endpoint"
     if ep is None:
