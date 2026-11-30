@@ -157,20 +157,23 @@ async def _people(
     for person in persons:
         role = await effective_role(session, person, asset)
         mine = direct.get(person.id, set())
+        can_open = (
+            role is not None and access.is_active_internal(person) and asset.deleted_at is None
+        )
+        held = mine | via_projects.get(person.id, set())
+        if can_open:
+            held = access.with_default_roles(held, release)
         out.append(
             {
                 "email": person.email,
                 "display_name": person.display_name,
-                "can_open": role is not None
-                and access.is_active_internal(person)
-                and asset.deleted_at is None,
+                "can_open": can_open,
                 "access": "owner" if person.id == asset.owner_id else role,
                 # Direct grants: roles and single permissions.
                 **_split(mine),
-                # Direct grants plus those through projects the person belongs to.
-                "effective_permissions": _effective(
-                    mine | via_projects.get(person.id, set()), release
-                ),
+                # Direct grants, those through projects the person belongs to
+                # and the release's default roles.
+                "effective_permissions": _effective(held, release),
             }
         )
     return out

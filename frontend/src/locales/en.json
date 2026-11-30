@@ -309,6 +309,7 @@
   "app.loading": "Loading…",
   "appChanges.area.capability": "capability",
   "appChanges.area.collection": "collection",
+  "appChanges.area.default_role": "role everyone holds",
   "appChanges.area.endpoint": "endpoint",
   "appChanges.area.external_host": "external host",
   "appChanges.area.permission": "permission",

@@ -10,7 +10,8 @@ Business permissions of the app (`requests.approve`, ...) are separate
 grants; no ICS role implies them, not even ownership. A grant names either
 one permission or one of the app's roles (`role:<name>`); a role gives what
 the active release defines for it, so a new release that changes a role
-changes what its holders may do.
+changes what its holders may do. Roles the release lists in `defaultRoles`
+come with being able to open the app, without a grant.
 """
 
 from __future__ import annotations
@@ -62,6 +63,13 @@ def split_grants(grants: Iterable[str]) -> tuple[list[str], list[str]]:
     """(role names, permissions) of stored grant values, each sorted."""
     roles = sorted(g.removeprefix(ROLE_PREFIX) for g in grants if g.startswith(ROLE_PREFIX))
     return roles, sorted(g for g in grants if not g.startswith(ROLE_PREFIX))
+
+
+def with_default_roles(grants: Iterable[str], release: MicroAppRelease | None) -> set[str]:
+    """`grants` plus the release's `defaultRoles`, which everyone who can open
+    the app holds. Call it only for a person who can open the app."""
+    defaults = release.manifest.get("defaultRoles", ()) if release else ()
+    return {*grants, *(role_grant(r) for r in defaults)}
 
 
 def held_roles(grants: Iterable[str], release: MicroAppRelease | None) -> list[str]:

@@ -115,6 +115,8 @@ async def authorize(
         if share_token
         else None
     )
+    if user_out is not None:
+        grants = access.with_default_roles(grants, release)
     return {
         "found": True,
         "asset_id": str(asset.id),

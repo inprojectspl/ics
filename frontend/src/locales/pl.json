@@ -331,6 +331,7 @@
   "app.loading": "Ładowanie…",
   "appChanges.area.capability": "operacja na danych",
   "appChanges.area.collection": "kolekcja",
+  "appChanges.area.default_role": "rola dla każdego",
   "appChanges.area.endpoint": "endpoint",
   "appChanges.area.external_host": "zewnętrzny adres",
   "appChanges.area.permission": "uprawnienie",

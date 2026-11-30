@@ -1,6 +1,6 @@
 # Content Security Policy of micro-application pages
 
-Status: accepted
+Status: accepted. Amended 2026-11-30 by ADR-0035: page scripts by hash, exact CDN script URLs, styles and fonts from trusted CDNs.
 
 ## Context
 

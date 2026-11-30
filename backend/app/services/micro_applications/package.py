@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,6 +27,27 @@ def normalize_path(raw: str) -> str | None:
     if any(p in ("", ".", "..") or not _SEGMENT.match(p) or p.startswith(".") for p in parts):
         return None
     return path
+
+
+def size_over_limit(files: Iterable[tuple[str, bytes]]) -> tuple[str, str] | None:
+    """(code, message) when the page files or the rest of the package exceed
+    their limit: a page may carry maps and images, the code stays small."""
+    from app.services.micro_applications.limits import LIMITS
+
+    public = other = 0
+    for path, data in files:
+        if path.startswith("public/"):
+            public += len(data)
+        else:
+            other += len(data)
+    if public > LIMITS["max_public_bytes"]:
+        return "public_too_large", f"public/ holds at most {LIMITS['max_public_bytes']} bytes"
+    if other > LIMITS["max_package_bytes"]:
+        return (
+            "package_too_large",
+            f"files outside public/ hold at most {LIMITS['max_package_bytes']} bytes",
+        )
+    return None
 
 
 def check_paths(pkg: Package, raw_files: list[tuple[str, bytes]]) -> None:
@@ -58,8 +80,9 @@ def check_paths(pkg: Package, raw_files: list[tuple[str, bytes]]) -> None:
 
     if len(pkg.files) > LIMITS["max_files"]:
         pkg.error("package_too_many_files", f"at most {LIMITS['max_files']} files", file="")
-    if pkg.total_bytes > LIMITS["max_package_bytes"]:
-        pkg.error("package_too_large", f"at most {LIMITS['max_package_bytes']} bytes", file="")
+    over = size_over_limit(pkg.files.items())
+    if over is not None:
+        pkg.error(over[0], over[1], file="")
     handler_bytes = sum(len(b) for p, b in pkg.files.items() if p.startswith("handlers/"))
     if handler_bytes > LIMITS["max_handler_bytes"]:
         pkg.error(

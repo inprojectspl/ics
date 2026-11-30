@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>body { margin: 0; font: 15px/1.5 system-ui, sans-serif; } #map { height: 100vh; }</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// A page written as one file, as agents generate them: the inline script and
+// the library from a trusted CDN run without moving anything into public/.
+const OFFICES = [["Warsaw", 52.2297, 21.0122], ["Gdańsk", 54.352, 18.6466]];
+const map = L.map("map").setView([53.2, 19.8], 6);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap contributors" }).addTo(map);
+for (const [name, lat, lon] of OFFICES) L.marker([lat, lon]).bindPopup(name).addTo(map);
+</script>
+</body>
+</html>

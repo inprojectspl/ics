@@ -57,7 +57,7 @@ async def test_contract_sections_and_operation_reads(client, session):
     one = (
         await client.get("/api/micro-applications/contract?section=limits", headers=bearer(user))
     ).json()
-    assert one["content"]["max_files"] == 50 and one["contract_hash"] == full["contract_hash"]
+    assert one["content"]["max_files"] == 500 and one["contract_hash"] == full["contract_hash"]
     assert one["content"]["realtime_max_message_bytes"] == 131072
     assert ".watch(callback)" in full["sections"]["browser_sdk"]
     bad = await client.get("/api/micro-applications/contract?section=nope", headers=bearer(user))

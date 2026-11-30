@@ -44,6 +44,7 @@ from app.services.micro_applications.common import (
     load_app,
     new_id,
 )
+from app.services.micro_applications.package import size_over_limit
 from app.services.micro_applications.provisioning import Names
 from app.services.upload import one_chunk
 from app.storage import storage_from_url
@@ -65,7 +66,6 @@ def decode_files(raw: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
             "package_too_many_files", f"at most {manifest.LIMITS['max_files']} files", field="files"
         )
     out: list[tuple[str, bytes]] = []
-    total = 0
     for i, f in enumerate(raw):
         path = f.get("path")
         if not isinstance(path, str):
@@ -88,14 +88,10 @@ def decode_files(raw: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
                 raise InvalidInputError(
                     "base64_invalid", "content_base64 is not valid base64", field=f"files/{i}"
                 ) from None
-        total += len(data)
-        if total > manifest.LIMITS["max_package_bytes"]:
-            raise LimitExceededError(
-                "package_too_large",
-                f"at most {manifest.LIMITS['max_package_bytes']} bytes",
-                field="files",
-            )
         out.append((path, data))
+    over = size_over_limit(out)
+    if over is not None:
+        raise LimitExceededError(*over, field="files")
     return out
 
 
@@ -395,7 +391,8 @@ async def create_plan(
             "seed_rows": migration["seed_rows"],
             "seed_ignored": seed_ignored,
         },
-        "document_view": (m.get("document") or {}).get("endpoint"),
+        "document_view": (m.get("document") or {}).get("endpoint")
+        or (m.get("document") or {}).get("file"),
         "roles": sorted(m["roles"]),
         "permissions": sorted(m["permissions"]),
         "permissions_required": permissions_required,
