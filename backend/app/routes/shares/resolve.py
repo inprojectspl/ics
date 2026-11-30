@@ -25,6 +25,8 @@ from app.collections_io import (
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.errors import ApiError
+from app.html_bundle import binary_file_detail
+from app.routes.mcp_assets._content import load_agent_text, resolve_target_path
 from app.services import documents, ocr
 from app.services.ocr import OcrState
 from app.util import ip_hash
@@ -85,15 +87,11 @@ async def share_resolve(
             }.get(share.mode, ("share_access_denied", "access denied"))
             raise ApiError(status.HTTP_403_FORBIDDEN, code, detail)
 
-    if asset.kind != "md_collection" and body.path is not None:
+    if asset.kind not in ("md_collection", "html_bundle") and body.path is not None:
         raise ApiError(
             status.HTTP_400_BAD_REQUEST,
             "collection_only",
-            "`path` applies only to Markdown collections",
-        )
-    if asset.kind == "html_bundle" and body.lines is not None:
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST, "markdown_only", "`lines` applies only to Markdown files"
+            "`path` applies only to Markdown collections and HTML bundles",
         )
 
     content: str | None = None
@@ -109,8 +107,35 @@ async def share_resolve(
     view_count = share.view_count
 
     if asset.kind == "html_bundle":
-        # Metadata only and no view counted, like `GET /doc`.
-        files = await list_version_files(asset, asset.version, settings)
+        if direct_role is None:
+            # A guest does not get a bundle held for review (the iso-viewer
+            # refuses it too).
+            from app.routes.assets import assert_bundle_renderable_for_visitors
+
+            assert_bundle_renderable_for_visitors(asset)
+        # The link admits the caller, so the agent reads a file of the bundle
+        # (the entry by default) the way `file-mcp` does, instead of being
+        # sent to asset endpoints that answer only people with a role.
+        rel = await resolve_target_path(asset, body.path, asset.version, settings)
+        files, loaded = await asyncio.gather(
+            list_version_files(asset, asset.version, settings),
+            load_agent_text(
+                asset,
+                asset.version,
+                rel,
+                format=body.format,
+                encoding=None,
+                settings=settings,
+                session=session,
+            ),
+        )
+        if loaded.text is None:
+            raise ApiError(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                "binary_file",
+                binary_file_detail(rel, len(loaded.blob), "binary file; only text files are read"),
+            )
+        content, total_lines, returned_range = slice_lines(loaded.text, body.lines)
     else:
         rel = normalize_collection_path(body.path) if body.path else asset.entry_path
         if rel is None:
@@ -153,10 +178,10 @@ async def share_resolve(
             raw = await asyncio.to_thread(convert, raw)
         # Same paging as `file-mcp`: over the limit without `lines` is a 400.
         content, total_lines, returned_range = slice_lines(raw, body.lines)
-        if direct_role is None:
-            # Counts as a view like GET /doc; team reads don't.
-            await _increment_view_count(session, share.id)
-            view_count += 1
+    if direct_role is None:
+        # Counts as a view like GET /doc; team reads don't.
+        await _increment_view_count(session, share.id)
+        view_count += 1
 
     # Snapshot before commit: expire_on_commit expires the attributes and
     # a read after commit would cost another SELECT round-trip.
