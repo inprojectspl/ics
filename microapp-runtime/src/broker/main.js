@@ -37,6 +37,8 @@ const config = {
   publicIcsUrl: process.env.ICS_MICROAPPS_PUBLIC_ICS_URL || null,
   // Hosts app pages may load styles, fonts and exact script URLs from; ICS
   // HTML bundles trust the same CDNs (ICS_TRUSTED_CDN_HOSTS).
+  // Bytes of release files kept in memory (map tiles, images, scripts).
+  staticCacheBytes: Number(process.env.ICS_MICROAPPS_STATIC_CACHE_BYTES ?? 64 * 1024 * 1024),
   trustedCdnHosts: (process.env.ICS_MICROAPPS_TRUSTED_CDN_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean),
   runnerSockets: required("ICS_MICROAPPS_RUNNER_SOCKETS").split(",").filter(Boolean),
   maxConnections: Number(process.env.ICS_MICROAPPS_DB_MAX_CONNECTIONS ?? 24),

@@ -17,9 +17,14 @@ export const DEFAULT_TRUSTED_CDN_HOSTS = [
 
 const SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 const SRC_RE = /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-// Event handler attributes (onclick="...") outside script elements.
-const HANDLER_RE = /<[a-z][^>]*?\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-const HANDLER_ATTR_RE = /\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+// Event handler attributes (onclick="...", onclick=go()) outside script elements.
+const HANDLER_VALUE = String.raw`\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))`;
+const HANDLER_RE = new RegExp(String.raw`<[a-z][^>]*?` + HANDLER_VALUE, "gi");
+const HANDLER_ATTR_RE = new RegExp(HANDLER_VALUE, "gi");
+// Hashes and URLs one page may add to script-src. Each is about 55 bytes and
+// a reverse proxy refuses response headers over its buffer (nginx: 4 KiB by
+// default), so a page past this gets the first ones and a log line.
+export const MAX_PAGE_SOURCES = 40;
 
 // The HTML parser turns CR LF and lone CR into LF before a browser hashes.
 const hash = (text) => `'sha256-${crypto.createHash("sha256").update(text.replace(/\r\n?/g, "\n"), "utf8").digest("base64")}'`;
@@ -47,7 +52,8 @@ export function pageSources(html, trustedHosts = DEFAULT_TRUSTED_CDN_HOSTS) {
     const src = (m[1] ?? m[2] ?? m[3] ?? "").trim();
     let url;
     try {
-      url = new URL(src);
+      // A protocol-relative URL loads over https from an https page.
+      url = new URL(src.startsWith("//") ? `https:${src}` : src);
     } catch {
       return ""; // relative: the app's own file
     }
@@ -59,9 +65,19 @@ export function pageSources(html, trustedHosts = DEFAULT_TRUSTED_CDN_HOSTS) {
     return "";
   });
   for (const tag of outside.match(HANDLER_RE) ?? []) {
-    for (const a of tag.matchAll(HANDLER_ATTR_RE)) handlers.add(hash(decodeAttr(a[1] ?? a[2] ?? "")));
+    for (const a of tag.matchAll(HANDLER_ATTR_RE)) handlers.add(hash(decodeAttr(a[1] ?? a[2] ?? a[3] ?? "")));
   }
-  return { scripts: [...scripts], cdn: [...cdn], handlers: [...handlers] };
+  // Script blocks first: a page is more often broken by a missing one than
+  // by a missing onclick.
+  const out = { scripts: [...scripts], cdn: [...cdn], handlers: [...handlers], dropped: 0 };
+  let room = MAX_PAGE_SOURCES;
+  for (const key of ["scripts", "cdn", "handlers"]) {
+    const kept = out[key].slice(0, Math.max(room, 0));
+    out.dropped += out[key].length - kept.length;
+    room -= kept.length;
+    out[key] = kept;
+  }
+  return out;
 }
 
 /** The policy of a release's file; `sources` from `pageSources` for HTML. */
@@ -99,9 +115,51 @@ export class PagePolicyCache {
     let hit = this.entries.get(key);
     if (!hit) {
       hit = pageSources(bytes.toString("utf8"), this.trustedHosts);
+      if (hit.dropped) {
+        process.stderr.write(`${JSON.stringify({ event: "page_policy_truncated", release: releaseId, path, dropped: hit.dropped, max: MAX_PAGE_SOURCES })}\n`);
+      }
       if (this.entries.size >= this.max) this.entries.delete(this.entries.keys().next().value);
       this.entries.set(key, hit);
     }
     return hit;
+  }
+}
+
+/**
+ * Bytes of release files, least recently used out first. Files of a release
+ * never change, so a hit is always current; who may read them is still
+ * checked on every request before the cache is asked.
+ */
+export class ReleaseFileCache {
+  constructor({ maxBytes = 64 * 1024 * 1024, maxFileBytes = 4 * 1024 * 1024 } = {}) {
+    this.maxBytes = maxBytes;
+    this.maxFileBytes = maxFileBytes;
+    this.bytes = 0;
+    this.entries = new Map();
+  }
+
+  get(releaseId, path) {
+    const key = `${releaseId}\0${path}`;
+    const hit = this.entries.get(key);
+    if (hit) {
+      this.entries.delete(key);
+      this.entries.set(key, hit);
+    }
+    return hit ?? null;
+  }
+
+  set(releaseId, path, file) {
+    if (file.bytes.length > this.maxFileBytes) return;
+    const key = `${releaseId}\0${path}`;
+    const old = this.entries.get(key);
+    if (old) this.bytes -= old.bytes.length;
+    this.entries.delete(key);
+    this.entries.set(key, file);
+    this.bytes += file.bytes.length;
+    while (this.bytes > this.maxBytes) {
+      const [k, v] = this.entries.entries().next().value;
+      this.entries.delete(k);
+      this.bytes -= v.bytes.length;
+    }
   }
 }

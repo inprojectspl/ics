@@ -93,6 +93,8 @@ services:
       # CDN hosts app pages may load styles, fonts and exact script URLs from
       # (ADR-0035); empty: the hosts HTML bundles trust by default.
       ICS_MICROAPPS_TRUSTED_CDN_HOSTS: ${ICS_MICROAPPS_TRUSTED_CDN_HOSTS:-}
+      # Memory for recently used files of app pages (map tiles, images).
+      ICS_MICROAPPS_STATIC_CACHE_BYTES: ${ICS_MICROAPPS_STATIC_CACHE_BYTES:-67108864}
       # Realtime sockets of app pages (ADR-0032), fanned out through the same
       # Redis. The proxy must pass WebSocket upgrades on the app origins.
       ICS_MICROAPPS_RT_MAX_MESSAGE_BYTES: ${ICS_MICROAPPS_RT_MAX_MESSAGE_BYTES:-131072}

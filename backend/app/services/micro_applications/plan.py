@@ -43,10 +43,10 @@ from app.services.micro_applications.common import (
     canonical_hash,
     load_app,
     new_id,
+    put_files,
 )
 from app.services.micro_applications.package import size_over_limit
 from app.services.micro_applications.provisioning import Names
-from app.services.upload import one_chunk
 from app.storage import storage_from_url
 
 PLAN_TTL = timedelta(hours=1)
@@ -329,8 +329,7 @@ async def create_plan(
     plan_id = new_id("plan")
     prefix = f"microapp-plans/{plan_id}"
     storage = storage_from_url(settings.storage_url)
-    for path, data in pkg.files.items():
-        await storage.put(f"{prefix}/{path}", one_chunk(data))
+    await put_files(storage, prefix, pkg.files)
     expires = datetime.now(UTC) + PLAN_TTL
     migration = {k: v for k, v in schema_plan.items() if k not in ("problems",)}
     # Seed rows go in only with the collections this release creates.

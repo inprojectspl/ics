@@ -14,7 +14,7 @@ import { invokeHandler } from "./custom.js";
 import { RateLimiter } from "./ratelimit.js";
 import { HostResolver } from "./hosts.js";
 import { HttpError, SECURITY_HEADERS, canonical, etag, parseIfMatch, readJson, send, sendError } from "./http.js";
-import { DEFAULT_TRUSTED_CDN_HOSTS, PagePolicyCache, contentSecurityPolicy } from "./page-policy.js";
+import { DEFAULT_TRUSTED_CDN_HOSTS, PagePolicyCache, ReleaseFileCache, contentSecurityPolicy } from "./page-policy.js";
 import { ENTRY_COOKIE, LAUNCH_RE, SCRIPT_PATH, ShareContextScript, TOKEN_RE, cleanTarget, injectHead, isDocumentPath, readToken, recoveryPage, scriptTag, targetPath } from "./share-context.js";
 
 const LIMITS = { wallMs: 5000, cpuMs: 1000, queueMs: 1000, maxDbCalls: 20, maxResponseBytes: 256 * 1024, memoryBytes: 32 * 1024 * 1024, stackBytes: 512 * 1024 };
@@ -48,6 +48,8 @@ export class Gateway {
     this.shareScript = new ShareContextScript(ics);
     this.trustedHosts = config.trustedCdnHosts?.length ? config.trustedCdnHosts : DEFAULT_TRUSTED_CDN_HOSTS;
     this.pagePolicies = new PagePolicyCache({ trustedHosts: this.trustedHosts });
+    this.files = new ReleaseFileCache({ maxBytes: config.staticCacheBytes ?? undefined });
+    this.publicPaths = new WeakMap(); // bundle -> Set of its public/ paths
   }
 
   // Runs on the session cookie alone, before ICS is asked anything, so a
@@ -217,7 +219,9 @@ export class Gateway {
     else rel = rel.slice(1);
     if (rel.includes("..") || rel.includes("\\") || rel.includes("\0")) throw new HttpError(404, "not_found", "not found");
     const path = `public/${rel}`;
-    if (!bundle.public_files.includes(path)) throw new HttpError(404, "not_found", "not found");
+    let paths = this.publicPaths.get(bundle);
+    if (!paths) this.publicPaths.set(bundle, (paths = new Set(bundle.public_files)));
+    if (!paths.has(path)) throw new HttpError(404, "not_found", "not found");
     const ext = path.split(".").pop().toLowerCase();
     const isHtml = ext === "html" || ext === "htm";
     // Files of a release never change: the release and the path name the content.
@@ -227,8 +231,12 @@ export class Gateway {
       res.end();
       return;
     }
-    const file = await this.ics.publicFile(auth.release.id, path);
-    if (!file) throw new HttpError(404, "not_found", "not found");
+    let file = this.files.get(auth.release.id, path);
+    if (!file) {
+      file = await this.ics.publicFile(auth.release.id, path);
+      if (!file) throw new HttpError(404, "not_found", "not found");
+      this.files.set(auth.release.id, path, file);
+    }
     const sources = isHtml ? this.pagePolicies.sources(auth.release.id, path, file.bytes) : null;
     const headers = {
       ...SECURITY_HEADERS,

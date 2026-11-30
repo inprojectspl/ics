@@ -44,9 +44,14 @@ from app.models import (
 from app.redis_client import get_redis
 from app.services import asset_versions
 from app.services.micro_applications import asset_effects, content, ddl, manifest, provisioning
-from app.services.micro_applications.common import ENVIRONMENT, add_log, broker_admin
+from app.services.micro_applications.common import (
+    ENVIRONMENT,
+    add_log,
+    broker_admin,
+    put_files,
+    read_files,
+)
 from app.services.notifications import events as notification_events
-from app.services.upload import one_chunk
 from app.storage import read_all, storage_from_url
 
 log = structlog.get_logger(__name__)
@@ -222,19 +227,16 @@ async def _package(
     if asset is None or actor is None:
         raise StepFailed("asset_missing", "asset or author no longer exists")
     storage = storage_from_url(settings.storage_url)
-    files: dict[str, bytes] = {}
-    for entry in plan.files:
-        data = await read_all(storage, f"{plan.storage_prefix}/{entry['path']}")
-        import hashlib
+    files = await read_files(storage, plan.storage_prefix, (e["path"] for e in plan.files))
+    import hashlib
 
-        if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+    for entry in plan.files:
+        if hashlib.sha256(files[entry["path"]]).hexdigest() != entry["sha256"]:
             raise StepFailed("package_changed", "staged package bytes do not match the plan digest")
-        files[entry["path"]] = data
     total = sum(len(b) for b in files.values())
 
     async def stage(draft: asset_versions.VersionDraft) -> asset_versions.StagedTree:
-        for path, data in files.items():
-            await draft.storage.put(f"{draft.prefix}/{path}", one_chunk(data))
+        await put_files(draft.storage, draft.prefix, files)
         return asset_versions.StagedTree(
             size_bytes=total, entry_path=plan.manifest["frontend"]["entry"], file_count=len(files)
         )

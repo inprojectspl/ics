@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-from typing import Any
+from collections.abc import Awaitable, Iterable, Mapping
+from typing import Any, cast
 
 import httpx
 import ulid
@@ -89,3 +91,39 @@ async def broker_admin(
         resp.raise_for_status()
         result: dict[str, Any] = resp.json()
         return result
+
+
+# Storage writes and reads of one package in flight at once: a package may
+# hold hundreds of files (map tiles), one after another is slow on S3.
+_STORAGE_CONCURRENCY = 8
+
+
+async def _settled[T](calls: Iterable[Awaitable[T]]) -> list[T]:
+    """Run with bounded concurrency; wait for every call to settle before
+    raising, so a caller's cleanup of the prefix cannot race a running write."""
+    sem = asyncio.Semaphore(_STORAGE_CONCURRENCY)
+
+    async def one(call: Awaitable[T]) -> T:
+        async with sem:
+            return await call
+
+    outcomes = await asyncio.gather(*(one(c) for c in calls), return_exceptions=True)
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+    # gather's type admits the exceptions it returns; none is left here.
+    return cast(list[T], outcomes)
+
+
+async def put_files(storage: Any, prefix: str, files: Mapping[str, bytes]) -> None:
+    from app.services.upload import one_chunk
+
+    await _settled(storage.put(f"{prefix}/{p}", one_chunk(d)) for p, d in files.items())
+
+
+async def read_files(storage: Any, prefix: str, paths: Iterable[str]) -> dict[str, bytes]:
+    from app.storage import read_all
+
+    paths = list(paths)
+    data = await _settled(read_all(storage, f"{prefix}/{p}") for p in paths)
+    return dict(zip(paths, data, strict=True))
