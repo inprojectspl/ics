@@ -197,6 +197,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An agent reads an HTML bundle through a share link: `POST /api/share/{token}/resolve` returned
+  only the file list for an `html_bundle`, while the per-file MCP reads answer `asset_not_found` to
+  a reader without a role, so an `org_sso` link let a person open the bundle in a browser but not
+  read it through ics-mcp. The resolve now returns the entry file (or `path`, any allowed bundle
+  file) with `lines` and `format=markdown`, as `file-mcp` reads it, plus `files`; a binary file is
+  `415 binary_file`, a bundle held for review is `410 bundle_withheld` for a reader without a role,
+  and the read counts as a view.
 - A Google Sheets record is no longer appended twice: a second sync could plan the same new rows
   while the sheet write of an earlier one was not yet done or confirmed. A sync whose sheet write is
   pending or uncertain now blocks the next one (`sheet_sync_unsettled`) until it is checked; the

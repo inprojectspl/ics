@@ -72,8 +72,8 @@ class ShareResolveOut(BaseModel):
     """One-shot resolve response for Bearer clients (MCP). `content` is raw
     markdown (not HTML: the agent parses the source anyway, and HTML only
     bloats the LLM context), without HTML comments for `format=markdown`;
-    `tree` for md_collection, `files` for html_bundle (metadata only, the
-    bundle renders in the iso-viewer)."""
+    `tree` for md_collection, `files` for html_bundle; for a bundle `content`
+    is the text of `path` (the entry by default)."""
 
     share: ResolvedShareOut
     asset: ResolvedAssetOut

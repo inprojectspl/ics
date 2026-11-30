@@ -5,7 +5,7 @@ Bearer/cookie-authenticated one-shot resolve for MCP agents:
   org_sso by domain / magic_email by account address),
 - 401 for a missing or wrong password, plus a rate limit shared with POST /auth,
 - 410 for revoked/expired/max_views (the same gates as the viewer),
-- content: raw markdown + tree (collections) / files (html_bundle),
+- content: raw markdown + tree (collections), a bundle file + files (html_bundle),
 - view_count: same semantics as GET /doc.
 """
 
@@ -370,25 +370,98 @@ async def test_resolve_path_rejected_for_md_single_400(client, session, fs_stora
     assert r.status_code == 400
 
 
+async def _mk_bundle(session, owner, **kwargs) -> Asset:
+    asset = await mk_asset(session, owner, kind="html_bundle", entry_path="index.html", **kwargs)
+    await put_blob(asset, "index.html", b"<html><body><h1>Report</h1></body></html>")
+    await put_blob(asset, "app.js", b"console.log(1);\nconsole.log(2);")
+    await put_blob(asset, "logo.png", b"\x89PNG\r\n\x1a\n\x00\x00\xff\xfe")
+    return asset
+
+
 @pytest.mark.asyncio
-async def test_resolve_html_bundle_metadata_only(client, session, fs_storage):
-    """Bundle: file list without content; view_count does not grow (same as
-    GET /doc, a view is counted only by /html-grant)."""
+async def test_resolve_html_bundle_org_sso_guest_reads_entry(client, session, fs_storage):
+    """A link-only reader (no role on the asset) gets the entry file, not just
+    the file list: the asset endpoints answer only people with a role."""
     owner = await mk_user(session)
-    asset = await mk_asset(session, owner, kind="html_bundle", entry_path="index.html")
-    await put_blob(asset, "index.html", b"<html><body>hi</body></html>")
-    share = await _mk_share(session, asset)
+    reader = await mk_user(session)
+    asset = await _mk_bundle(session, owner)
+    share = await _mk_share(session, asset, mode="org_sso")
     await session.commit()
-    await _login(client, owner)
+    await _login(client, reader)
 
     r = await _resolve(client, share.token)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["content"] is None
-    assert body["files"] == ["index.html"]
+    assert body["path"] == "index.html"
+    assert body["content"] == "<html><body><h1>Report</h1></body></html>"
+    assert sorted(body["files"]) == ["app.js", "index.html", "logo.png"]
+    assert body["share"]["view_count"] == 1
 
-    await session.refresh(share)
-    assert share.view_count == 0
+
+@pytest.mark.asyncio
+async def test_resolve_html_bundle_path_lines_and_markdown(client, session, fs_storage):
+    owner = await mk_user(session)
+    reader = await mk_user(session)
+    asset = await _mk_bundle(session, owner)
+    share = await _mk_share(session, asset, mode="org_sso")
+    await session.commit()
+    await _login(client, reader)
+
+    r = await _resolve(client, share.token, path="app.js", lines="2-2")
+    assert r.status_code == 200, r.text
+    assert r.json()["content"] == "console.log(2);"
+    assert r.json()["total_lines"] == 2
+
+    r = await _resolve(client, share.token, format="markdown")
+    assert r.status_code == 200, r.text
+    assert r.json()["content"].strip() == "# Report"
+
+
+@pytest.mark.asyncio
+async def test_resolve_html_bundle_binary_415(client, session, fs_storage):
+    owner = await mk_user(session)
+    asset = await _mk_bundle(session, owner)
+    share = await _mk_share(session, asset)
+    await session.commit()
+    await _login(client, owner)
+
+    r = await _resolve(client, share.token, path="logo.png")
+    assert r.status_code == 415
+    assert r.json()["code"] == "binary_file"
+
+
+@pytest.mark.asyncio
+async def test_resolve_html_bundle_disallowed_or_missing_path_404(client, session, fs_storage):
+    owner = await mk_user(session)
+    asset = await _mk_bundle(session, owner)
+    share = await _mk_share(session, asset)
+    await session.commit()
+    await _login(client, owner)
+
+    for path in ("missing.html", "server.py"):
+        r = await _resolve(client, share.token, path=path)
+        assert r.status_code == 404
+        assert r.json()["code"] == "file_not_found"
+
+
+@pytest.mark.asyncio
+async def test_resolve_html_bundle_withheld_for_guest_410(client, session, fs_storage):
+    """A bundle held for review is withheld from link readers, not from the owner."""
+    owner = await mk_user(session)
+    reader = await mk_user(session)
+    asset = await _mk_bundle(session, owner, security_status="critical")
+    share = await _mk_share(session, asset, mode="org_sso")
+    await session.commit()
+
+    await _login(client, reader)
+    r = await _resolve(client, share.token)
+    assert r.status_code == 410
+    assert r.json()["code"] == "bundle_withheld"
+
+    await _login(client, owner)
+    r = await _resolve(client, share.token)
+    assert r.status_code == 200, r.text
+    assert r.json()["share"]["view_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -500,16 +573,3 @@ async def test_resolve_lines_bad_format_422(client, session, fs_storage):
 
     r = await _resolve(client, share.token, lines="abc")
     assert r.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_resolve_lines_rejected_for_html_bundle_400(client, session, fs_storage):
-    owner = await mk_user(session)
-    asset = await mk_asset(session, owner, kind="html_bundle", entry_path="index.html")
-    await put_blob(asset, "index.html", b"<html></html>")
-    share = await _mk_share(session, asset)
-    await session.commit()
-    await _login(client, owner)
-
-    r = await _resolve(client, share.token, lines="1-10")
-    assert r.status_code == 400
