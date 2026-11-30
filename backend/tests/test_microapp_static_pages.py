@@ -14,6 +14,7 @@ import pytest
 from app.domain_errors import DomainError
 from app.services.micro_applications import access, document, limits, manifest, plan
 from app.services.micro_applications.changes import manifest_changes
+from tests.test_microapps import _enabled  # noqa: F401  (autouse fixture: microapps on)
 
 REPORT = Path(__file__).resolve().parents[2] / "examples" / "microapps" / "report"
 
@@ -121,3 +122,29 @@ def test_the_plan_warns_about_scripts_the_page_policy_blocks():
     assert ("page_inline_code_large", "public/index.html") in warned
     blocked = [d.message for d in pkg.diagnostics if d.code == "page_script_blocked"]
     assert len(blocked) == 1 and "evil.example" in blocked[0]
+
+
+async def test_the_plan_api_takes_as_many_files_as_the_contract(client, session):
+    """The request model once capped files at 60 while the contract allowed
+    500: a map with its tiles was refused before the package was read."""
+    from tests.conftest import mk_user
+    from tests.test_microapps import bearer
+
+    owner = await mk_user(session)
+    await session.commit()
+    tiles = {f"public/tiles/{i}.webp": b"RIFF" for i in range(100)}
+    files = [
+        {"path": p, "content_base64": base64.b64encode(b).decode()} for p, b in _report(extra=tiles)
+    ]
+    r = await client.post(
+        "/api/micro-applications/plans", json={"files": files}, headers=bearer(owner)
+    )
+    assert r.status_code == 201, r.text
+    too_many = files + [
+        {"path": f"public/x/{i}.txt", "content_text": "x"}
+        for i in range(limits.LIMITS["max_files"])
+    ]
+    r = await client.post(
+        "/api/micro-applications/plans", json={"files": too_many}, headers=bearer(owner)
+    )
+    assert r.status_code in (413, 422)
