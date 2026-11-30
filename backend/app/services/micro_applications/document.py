@@ -303,8 +303,8 @@ async def render(
         "error": error,
         "app_view": (
             {
-                "endpoint": doc_view.get("endpoint"),
-                "file": doc_view.get("file"),
+                # The view's source as the manifest names it: `endpoint` or `file`.
+                **doc_view,
                 "error": None if "markdown" in app_view else app_view.get("error"),
             }
             if has_view

@@ -363,7 +363,9 @@ async def _migrate(
         names.schema, new_model, seeds, created_by=plan.user_id, plan_id=plan.id
     )
     async with provisioning.provisioner(settings) as conn:
-        if delta.changes_schema:
+        # The first release records schema version 1 even without tables (an
+        # app without collections), as its plan and compatibility expect.
+        if delta.changes_schema or env.schema_version == 0:
             target = env.schema_version + 1
             outcome = await provisioning.migrate(
                 conn,

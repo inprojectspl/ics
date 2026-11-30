@@ -1297,3 +1297,45 @@ async def test_link_in_the_app_address_is_checked_and_kept_past_the_gate(client,
         follow_redirects=False,
     )
     assert bad.headers["location"] == f"/s/{gated['token']}"
+
+
+@needs_pg
+@pytest.mark.usefixtures("apps_db")
+async def test_a_page_without_data_publishes_and_everyone_who_opens_it_reads(client, session):
+    """ADR-0035 end to end: no collections to provision, the document view
+    from a file, and the default role for a viewer without a grant."""
+    from app.models import AssetShare, MicroAppEnvironment
+
+    owner = await mk_user(session)
+    viewer = await mk_user(session)
+    stranger = await mk_user(session)
+    await session.commit()
+    _, r = await _plan_and_apply(client, owner, root=EXAMPLES / "report", key="k-report-01")
+    op = r.json()
+    assert await _publish(session, op["operation_id"]) == "succeeded"
+    aid = uuid.UUID(op["asset_id"])
+    session.add(AssetShare(asset_id=aid, user_id=viewer.id, role="viewer"))
+    await session.commit()
+    env = await session.scalar(
+        select(MicroAppEnvironment).where(MicroAppEnvironment.asset_id == aid)
+    )
+    assert env is not None
+
+    async def authorize(user) -> dict:
+        return (
+            await client.post(
+                "/api/internal/microapps/authorize",
+                json={"asset": env.asset_hex, "environment": "prod", "user_id": str(user.id)},
+                headers=SVC,
+            )
+        ).json()
+
+    seen = await authorize(viewer)
+    assert seen["permissions"] == ["report.view"] and seen["roles"] == ["reader"]
+    assert (await authorize(stranger))["permissions"] == []
+
+    doc = (
+        await client.get(f"/api/micro-applications/{aid}/document", headers=bearer(viewer))
+    ).json()
+    assert doc["app_view"] == {"file": "public/report.md", "error": None}
+    assert "| Warsaw |" in doc["markdown"] and "your roles | `reader`" in doc["markdown"]
