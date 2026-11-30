@@ -38,6 +38,7 @@ from app.services.micro_applications import (
 )
 from app.services.micro_applications import status as status_svc
 from app.services.micro_applications.common import ENVIRONMENT
+from app.services.micro_applications.limits import LIMITS
 
 router = APIRouter(prefix="/api/micro-applications", tags=["micro-applications"])
 internal_router = APIRouter(prefix="/api/internal/microapps", include_in_schema=False)
@@ -71,7 +72,8 @@ class PlanFile(BaseModel):
 
 
 class PlanRequest(BaseModel):
-    files: list[PlanFile] = Field(min_length=1, max_length=60)
+    # The contract's file limit, so the API and the contract cannot disagree.
+    files: list[PlanFile] = Field(min_length=1, max_length=LIMITS["max_files"])
     asset_id: UUID | None = None
     project_id: UUID | None = None
     # What the release changes, in the author's words (the version history).
