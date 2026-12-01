@@ -69,6 +69,7 @@ async def _do_authorize(
     state: str | None = None,
     decision: str = "allow",
     resource: str | None = None,
+    scope: str | None = "ics",
 ) -> str:
     """Full consent step: GET /authorize -> parse state_token from the HTML ->
     POST /authorize with the decision. Returns the redirect Location header.
@@ -77,11 +78,12 @@ async def _do_authorize(
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": "http://localhost:9000/callback",
-        "scope": "ics",
         "code_challenge": code_challenge,
         "code_challenge_method": code_challenge_method,
         "resource": resource or _resource(),
     }
+    if scope is not None:
+        params["scope"] = scope
     if state:
         params["state"] = state
 
@@ -217,6 +219,33 @@ async def test_authorize_rejects_missing_resource(client, session):
     )
     assert r.status_code == 400
     assert "resource" in r.json()["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", [None, " "], ids=["omitted", "blank"])
+async def test_authorize_without_scope_grants_ics(client, session, scope):
+    dcr = await _register_client(client)
+    user = await mk_user(session)
+    await session.commit()
+    await _login(client, user)
+
+    code_verifier, code_challenge = _make_pkce()
+    location = await _do_authorize(
+        client, client_id=dcr["client_id"], code_challenge=code_challenge, scope=scope
+    )
+    r = await client.post(
+        "/api/auth/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": parse_qs(urlparse(location).query)["code"][0],
+            "redirect_uri": "http://localhost:9000/callback",
+            "code_verifier": code_verifier,
+            "client_id": dcr["client_id"],
+            "resource": _resource(),
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["scope"] == "ics"
 
 
 # ---------- Token endpoint validation ----------
