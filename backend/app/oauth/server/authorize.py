@@ -49,10 +49,10 @@ async def authorize_get(
     response_type: str,
     client_id: str,
     redirect_uri: str,
-    scope: str,
     code_challenge: str,
     code_challenge_method: str,
     resource: str,
+    scope: str | None = None,
     state: str | None = None,
     nonce: str | None = None,
     accept_language: AcceptLanguage = None,
@@ -101,7 +101,9 @@ async def authorize_get(
         raise ApiError(
             status.HTTP_400_BAD_REQUEST, "invalid_target", "invalid_target: resource not allowed"
         )
-    requested = scopes_mod.normalize_scope_string(scope)
+    # RFC 6749 3.3 lets the server apply a default when scope is omitted;
+    # Claude Code omits it when the resource metadata lists no scopes.
+    requested = scopes_mod.normalize_scope_string(scope or "") or [scopes_mod.FLAT_SCOPE]
     granted = scopes_mod.validate_scopes(requested, client.allowed_scopes)
     if not granted:
         raise ApiError(status.HTTP_400_BAD_REQUEST, "invalid_scope", "invalid_scope")
