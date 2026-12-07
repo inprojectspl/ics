@@ -59,6 +59,8 @@ class DocumentType:
     summary: Callable[[dict[str, Any]], dict[str, Any]]
     # OCR of pages without a text layer (ADR-0021); None when it does not apply.
     ocr: OcrSupport | None = None
+    # The Markdown body has one `## Page N` section per page of the original.
+    paged: bool = False
 
 
 @dataclass(frozen=True)

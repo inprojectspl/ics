@@ -97,6 +97,14 @@ class Settings(BaseSettings):
     pdf_extract_max_chars: int = 5_000_000
     pdf_extract_memory_bytes: int = 2 * 1024 * 1024 * 1024
 
+    # Semantic index (ADR-0036). A document's text is cut into chunks of
+    # about this many tokens, by the estimate ICS reports to agents.
+    semantic_chunk_tokens: int = 700
+    # Input limit of the embedding model. The model drops what is over it
+    # without an error, so the chunker holds every chunk under it by a count
+    # of its own.
+    semantic_embedding_max_tokens: int = 2048
+
     # OCR of scanned PDF pages (ADR-0021). Runs in its own Arq queue, served
     # by the `ocr-worker` service, one child process per document.
     ocr_enabled: bool = True
