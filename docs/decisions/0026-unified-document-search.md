@@ -1,6 +1,6 @@
 # Unified document search
 
-Status: accepted
+Status: accepted; bundle text, the query language and vector storage amended by [ADR-0036](0036-hybrid-document-search.md)
 
 ## Context and problem
 
