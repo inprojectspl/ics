@@ -15,10 +15,16 @@ from app.util import now as utc_now
 AUTO_BYPASS_REASON = "auto-accepted: the uploader has html_autobypass enabled"
 
 
+def held_for_review(security_status: str, security_bypass: bool) -> bool:
+    """Critical findings without an admin bypass. The only place where the
+    scanner status is combined with the bypass; it takes the two values so
+    that a query row can be checked without loading the asset."""
+    return security_status == "critical" and not security_bypass
+
+
 def publication_blocked(asset: Asset) -> bool:
-    """Whether the bundle awaits admin approval and must not be shared. The
-    only place where the scanner status is combined with the bypass."""
-    return asset.security_status == "critical" and not asset.security_bypass
+    """Whether the bundle awaits admin approval and must not be shared."""
+    return held_for_review(asset.security_status, asset.security_bypass)
 
 
 async def scan_and_apply(

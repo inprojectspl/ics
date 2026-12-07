@@ -18,7 +18,7 @@ from app.db import get_session
 from app.json_response import ORJSONResponse
 from app.models import Asset, User
 from app.pdf_markdown import snippet_probe
-from app.services import doc_types, graph_signals
+from app.services import asset_security, doc_types, documents, graph_signals
 from app.services.asset_lifecycle import ArchiveView, listed
 from app.services.asset_projection import preview_summary
 from app.services.document_search import (
@@ -64,6 +64,22 @@ async def _snippet_position(
     before = func.left(Asset.search_content, pos - 1)
     position = func.length(before) - func.length(func.replace(before, separator, "")) + 1
     return await session.scalar(select(position).where(Asset.id == asset_id))
+
+
+async def _withheld_hits(session: AsyncSession, user: User, rows: Sequence[Row[Any]]) -> set[UUID]:
+    """Hits whose text the user may not see: documents held for review, for
+    read-only roles (ADR-0014). Such a hit keeps its metadata and gets no
+    snippet. Held documents are rare, so only they cost a role lookup."""
+    held = [
+        row.id
+        for row in rows
+        if documents.is_document(row.kind)
+        and asset_security.held_for_review(row.security_status, row.security_bypass)
+    ]
+    if not held:
+        return set()
+    assets = (await session.scalars(select(Asset).where(Asset.id.in_(held)))).all()
+    return {asset.id for asset in assets if not await permissions.can_edit(session, user, asset)}
 
 
 def _matching_assets_select(
@@ -181,6 +197,8 @@ async def search_with_snippets(
                 Asset.read_tokens,
                 Asset.size_bytes,
                 Asset.archived_at,
+                Asset.security_status,
+                Asset.security_bypass,
                 graph_signals.visible_successor_exists(user, page.c.id).label("superseded"),
             )
             .join_from(page, Asset, Asset.id == page.c.id)
@@ -198,11 +216,12 @@ async def search_with_snippets(
     superseded = {row.id for row in rows if row.superseded}
     successors = await graph_signals.latest_successors(session, user, superseded)
     ends = await graph_signals.chain_ends(session, user, successors)
+    withheld = await _withheld_hits(session, user, rows)
 
     items = []
     now = utc_now()
     for row in rows:
-        snippet_text = row.snippet or ""
+        snippet_text = "" if row.id in withheld else (row.snippet or "")
         snippet_page = snippet_line = None
         if row.kind == "pdf_doc" and snippet_text:
             snippet_page = await _snippet_position(session, row.id, snippet_text, "\f")
