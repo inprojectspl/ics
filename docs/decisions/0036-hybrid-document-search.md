@@ -138,7 +138,10 @@ Until each step below ships, the code follows ADR-0026.
   an agent reads.
 - Existing bundles get their text from a one-off backfill that runs in
   batches and keeps `updated_at`, which would otherwise reorder lists and
-  change "modified since" feeds.
+  change "modified since" feeds. The same pass scans them again, since a
+  bundle the JSON upload stored while its scan was skipped sits at `clean`
+  unseen. An administrator's approval stays when the scan finds the same
+  critical findings; a new one returns the bundle to the review queue.
 
 ### 2. Query language
 

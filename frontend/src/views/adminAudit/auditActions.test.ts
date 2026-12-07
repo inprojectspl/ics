@@ -10,6 +10,7 @@ describe("auditCategory", () => {
     ["vault_file_moved", "documents"],
     ["relation_added", "documents"],
     ["external_refs_rekeyed", "documents"],
+    ["bundle_rescanned", "documents"],
     ["share_created", "sharing"],
     ["asset_share_granted", "sharing"],
     ["asset_project_share_added", "sharing"],

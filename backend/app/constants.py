@@ -140,6 +140,7 @@ AuditAction = Literal[
     "security_bypass_revoked",
     "cdn_allowlist_added",
     "cdn_allowlist_removed",
+    "bundle_rescanned",
     # user management (admin actions)
     "user_role_changed",
     "user_quota_changed",

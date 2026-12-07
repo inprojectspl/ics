@@ -5,6 +5,7 @@ Usage (inside container):
     python -m app.cli seed-user --email alice@example.com --password-env SEED_PASSWORD
     python -m app.cli outbox-tail
     python -m app.cli relations-rescan [--kind html_bundle]
+    python -m app.cli bundle-backfill [--dry-run] [--limit 50]
     python -m app.cli microapps-grant-reader
     python -m app.cli semantic-init [--recreate]
     python -m app.cli semantic-status
@@ -104,6 +105,37 @@ async def relations_rescan(kinds: list[str] | None) -> None:
         f"rescanned {t.assets} assets ({t.failed} failed): "
         f"{t.added} relations added, {t.removed} removed"
     )
+
+
+async def bundle_backfill(
+    *,
+    dry_run: bool,
+    limit: int | None,
+    batch_size: int,
+    pause: float,
+    rescan_all: bool,
+    slugs: list[str] | None,
+) -> None:
+    """Give HTML bundles stored without page text their text and scan (ADR-0036)."""
+    from app.config import get_settings
+    from app.services import bundle_backfill as service
+
+    def progress(totals: service.Totals) -> None:
+        print(f"batch {totals.batches}: {totals.looked_at} bundles so far", flush=True)
+
+    totals = await service.backfill(
+        SessionLocal,
+        get_settings(),
+        dry_run=dry_run,
+        limit=limit,
+        batch_size=batch_size,
+        pause=pause,
+        rescan_all=rescan_all,
+        slugs=slugs,
+        progress=progress,
+    )
+    for line in service.report_lines(totals, dry_run=dry_run):
+        print(line)
 
 
 async def semantic_init(recreate: bool, engine: AsyncEngine | None = None) -> int:
@@ -233,6 +265,20 @@ async def microapps_grant_reader() -> None:
     print(f"{reader} can read {done} app schemas")
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _non_negative_float(value: str) -> float:
+    number = float(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -254,6 +300,34 @@ def main() -> None:
         "relations-rescan", help="extract relations from current content again (ADR-0016)"
     )
     s_rescan.add_argument("--kind", action="append", default=None)
+
+    s_backfill = sub.add_parser(
+        "bundle-backfill",
+        help="give HTML bundles without page text their text and scan (ADR-0036)",
+    )
+    s_backfill.add_argument(
+        "--dry-run", action="store_true", help="do the work, roll it back and report"
+    )
+    s_backfill.add_argument(
+        "--limit", type=_positive_int, default=None, help="stop after this many bundles"
+    )
+    s_backfill.add_argument("--batch-size", type=_positive_int, default=10)
+    s_backfill.add_argument(
+        "--pause", type=_non_negative_float, default=1.0, help="seconds between batches"
+    )
+    s_backfill.add_argument(
+        "--all",
+        action="store_true",
+        dest="rescan_all",
+        help="also bundles that already have text (after the conversion changed)",
+    )
+    s_backfill.add_argument(
+        "--slug",
+        action="append",
+        dest="slugs",
+        default=None,
+        help="only this bundle (repeat for several), e.g. to try one before a full run",
+    )
 
     s_semantic = sub.add_parser(
         "semantic-init",
@@ -293,6 +367,17 @@ def main() -> None:
         asyncio.run(outbox_tail(args.limit))
     elif args.cmd == "relations-rescan":
         asyncio.run(relations_rescan(args.kind))
+    elif args.cmd == "bundle-backfill":
+        asyncio.run(
+            bundle_backfill(
+                dry_run=args.dry_run,
+                limit=args.limit,
+                batch_size=args.batch_size,
+                pause=args.pause,
+                rescan_all=args.rescan_all,
+                slugs=args.slugs,
+            )
+        )
     elif args.cmd == "microapps-grant-reader":
         asyncio.run(microapps_grant_reader())
     elif args.cmd == "semantic-init":

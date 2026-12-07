@@ -683,6 +683,65 @@ log_parameter_max_length = 0
 log_parameter_max_length_on_error = 0
 ```
 
+## Text and scan of HTML bundles stored earlier
+
+Since [ADR-0036](decisions/0036-hybrid-document-search.md) search finds an
+HTML bundle by the text of its pages and text files, and the security scan
+reads that text too. A bundle stored before that release has no such text, so search
+finds it by title, summary and tags only; one that the JSON upload stored while
+its scan was skipped sits at `clean` and has never been looked at. Run the
+backfill once, after the release is deployed:
+
+```bash
+docker compose exec backend python -m app.cli bundle-backfill --dry-run --limit 20
+```
+
+The dry run does the real conversion and scan of each bundle and rolls it back,
+so it writes nothing. It prints how many bundles were looked at and how many
+had no read size before (the ones stored without a scan are among them), then
+every bundle whose scan status would change. A bundle with a critical finding
+and no administrator approval is hidden from read-only roles and from the
+recipients of share links until an administrator approves it in the security
+review; the list marks those `(waits for an admin)`. Read it before the real
+run, and tell the owners if it holds documents people rely on.
+
+Then try a few bundles and run the rest outside peak hours:
+
+```bash
+docker compose exec backend python -m app.cli bundle-backfill --limit 5
+docker compose exec backend python -m app.cli bundle-backfill --slug <slug>
+docker compose exec backend python -m app.cli bundle-backfill --batch-size 10 --pause 2
+```
+
+Each bundle is converted in a child process and committed on its own;
+`--batch-size` bundles (10) are followed by `--pause` seconds (1). Every bundle
+is one row update, so the write-ahead log grows and the word index takes the
+new text: keep the batch small on a busy database and give autovacuum time
+afterwards. Ctrl-C is safe at any moment: what is committed stays, and the next
+run takes what still has no text.
+
+What a run leaves alone, and what it changes:
+
+- `updated_at` and `content_updated_at` stay, so lists and "changed since" keep
+  their order, and so does the version.
+- An administrator's approval stays when the scan finds the same critical
+  findings (rule and file) and nothing new. A new critical finding takes the
+  approval away and the bundle goes back to the review queue.
+- Each change of scan status, or of whether a bundle waits for an
+  administrator, is written to the audit log as `bundle_rescanned` (actor
+  `system:bundle-backfill`).
+- Bundles in the trash are left out; the next run picks up one that was
+  restored.
+- A bundle with no page or text file that converts stays without text, so every
+  plain run scans it again with the same result. `--all` converts every bundle
+  again, also those with text, for use after the conversion itself changed (a
+  bundle stored while only its entry page was indexed keeps that text until
+  then); a bundle that cannot be converted that time loses its text until the
+  next plain run.
+
+To check the result, search for a word that occurs only in the body of a
+bundle: it is found now, and the `search_request` line (see "Logs and search
+timing") gives the time to compare with the one from before.
 
 ## Backups
 

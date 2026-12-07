@@ -43,6 +43,7 @@ export function auditCategory(action: string): AuditCategory {
   if (
     action.startsWith("asset_") ||
     action.startsWith("vault_file_") ||
+    action.startsWith("bundle_") ||
     action.startsWith("comment_") ||
     action.startsWith("relation_") ||
     action.startsWith("external_ref")
