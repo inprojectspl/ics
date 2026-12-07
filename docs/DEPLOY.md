@@ -316,14 +316,13 @@ job; the query mode comes with its own step.
   domain can turn the bare name into a public address with the port closed.
   After a deploy, `docker compose -p ics exec index-worker getent ahosts litellm`
   must print the same address as the same command in `backend`.
-  `ICS_SEMANTIC_MODEL` is
-  the model name that server expects and `ICS_SEMANTIC_DIMENSIONS` (768) is
+  `ICS_SEMANTIC_MODEL` is the model name that server expects and `ICS_SEMANTIC_DIMENSIONS` (768) is
   the vector length ICS asks for; changing either re-indexes every document.
   Keep `ICS_SEMANTIC_TASK_TYPES` on for models that take a document-or-query
   hint (Gemini embeddings behind a LiteLLM gateway do) and set it to 0 for a
   server that rejects request fields it does not know.
 - **The key.** Create a key for ICS alone, with its own budget and rate limits
-  on the gateway, and set it as the masked, protected CI/CD variable
+  on the gateway, and keep it with the other secrets of step 3 as
   `ICS_SEMANTIC_API_KEY`. `compose.yaml` passes the `ICS_SEMANTIC_*` block to
   the `backend` and `index-worker` services only. The other workers copy
   `arq-worker`'s environment, so never add the key to a block they share. ICS also withholds every `ICS_*`

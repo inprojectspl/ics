@@ -6,7 +6,7 @@ AI assistants such as Claude, Cursor or any other MCP client can work with ICS t
 
 ics-mcp is a separate program that connects an assistant to the ICS API. Once you sign in, the assistant can, on your behalf:
 
-- list, search and read documents, including one section by heading, older versions and diffs between versions;
+- list, search (by words or, when enabled, by meaning) and read documents, including one section by heading, older versions and diffs between versions;
 - create and update Markdown documents and collections, upload HTML bundles, PDF and Word or ODF files;
 - set descriptions, document types, tags and other metadata;
 - create share links and share documents with people;
@@ -20,6 +20,14 @@ How to install ics-mcp, connect your client and what to ask is covered in the [i
 
 > [!NOTE]
 > ics-mcp needs the ICS administrator to enable MCP clients on the server (see [Deploying ICS, step 6](../DEPLOY.md#step-6-mcp-clients-optional)). If your assistant reports that the client is not authorised, ask your administrator.
+
+## Search by meaning
+
+An agent can search in two ways. The default is the same word search as the document list. When the ICS administrator has switched on search by meaning ([Deploying ICS, step 8](../DEPLOY.md#step-8-semantic-search-optional)), an agent can also ask a question in its own words, for example "how do we roll back a release", and find a document that answers it with other words. Results then combine both searches: a document you name by its title, or an exact identifier or quoted phrase, stays on top, and each hit can carry the passage that matched.
+
+Search by meaning shows the agent only documents you can open, as the word search does. If it is unavailable for a moment, the agent gets the word results.
+
+The text of the documents and the questions goes to the model provider the administrator configured; who can see a document does not. If a document should never go there, the people who manage it can leave it out of search by meaning through the API (`PUT /api/assets/{id}/semantic-index`). Its chunks are deleted, word search still finds it, and both changes appear in the audit log as **Left out of semantic search** and **Included in semantic search**.
 
 ## Approve an agent's access
 
