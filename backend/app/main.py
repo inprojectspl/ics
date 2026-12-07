@@ -16,6 +16,7 @@ from app.db import SessionLocal
 from app.domain_errors import DomainError
 from app.errors import domain_error_handler, http_error_handler, validation_error_handler
 from app.json_response import ORJSONResponse
+from app.log_config import configure_logging
 from app.oauth.clients import ensure_builtin_clients
 from app.oauth.server import discovery_router as oauth_discovery_router
 from app.oauth.server import router as oauth_router
@@ -91,6 +92,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging(settings)
     app = FastAPI(
         title="ICS - Internal Content Sharing",
         version="0.1.0",

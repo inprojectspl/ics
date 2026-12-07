@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     dev_stub_sso: bool = False
     allow_self_register: bool = False
     debug: bool = False
+    # Level of the structured logs: debug, info, warning, error or critical.
+    log_level: str = "info"
 
     # Bootstrap admin: if both are set, startup creates or syncs this admin account.
     bootstrap_admin_email: str = ""

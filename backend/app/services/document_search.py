@@ -23,40 +23,103 @@ _START = r"(?<![[:alnum:]])(?<![[:alnum:]][./@-])"
 _END = r"(?![[:alnum:]]|[./@-][[:alnum:]])"
 
 
-def _clauses(q: str) -> list[tuple[str, str | None]]:
-    clauses: list[tuple[str, str | None]] = []
+# Function words of Polish and English, ignored unless quoted (ADR-0036).
+# Folded: lower case, no accents. Kept short on purpose: every entry also
+# hides a word of the other language or an abbreviation written the same
+# way, which is why "it" (IT) is not here. A quoted word always counts.
+STOP_WORDS = frozenset(
+    # Polish
+    "na do od po za ze we sie nie to ten ta te jest sa oraz lub albo ale czy "
+    "jak jaki jaka jakie co gdy dla przy przez ile dlaczego gdzie kiedy "
+    "ktory ktora ktore "
+    # English
+    "the an of in on at by is are was be and or for with from as this that "
+    "how what why when where which does".split()
+)
+# A bare word shorter than this is an exact term, not a prefix, so that
+# abbreviations work and two letters do not match half the vocabulary.
+MIN_PREFIX_CHARS = 3
+
+
+def _fold(term: str) -> str:
+    """Lower case without accents, for the stop word list only."""
+    decomposed = unicodedata.normalize("NFD", term.casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _terms(q: str) -> list[tuple[str, list[str]]]:
+    """The usable parts of a query, in order: `("phrase", words)` for quoted
+    text, `("prefix", [word])` and `("exact", [word])` for bare words.
+    Single letters and stop words are left out; a lone digit is exact."""
+    parts: list[tuple[str, list[str]]] = []
     for part in _PART.finditer(unicodedata.normalize("NFC", q)):
         phrase, words = part.groups()
         if phrase is not None:
             terms = _TERM.findall(phrase)
             if terms:
-                # A non-positional GIN prefilter avoids tsvector's position
-                # limits (16,383 tokens and 256 positions per lexeme).
-                query = "(" + " & ".join(f"'{t}'" for t in terms) + ")"
-                # Do not mistake v1.3.1 for v1.3 or enter prefix.alpha
-                # halfway through an identifier preserved by _TERM.
-                pattern = _START + "[^[:alnum:]]+".join(re.escape(t) for t in terms) + _END
-                clauses.append((query, pattern))
+                parts.append(("phrase", terms))
+            continue
+        for term in _TERM.findall(words):
+            if _fold(term) in STOP_WORDS:
+                continue
+            if len(term) >= MIN_PREFIX_CHARS:
+                parts.append(("prefix", [term]))
+            elif len(term) == 2 or term.isdigit():
+                parts.append(("exact", [term]))
+    return parts
+
+
+def _clauses(q: str) -> list[tuple[str, str | None]]:
+    clauses: list[tuple[str, str | None]] = []
+    for kind, terms in _terms(q):
+        if kind == "phrase":
+            # A non-positional GIN prefilter avoids tsvector's position
+            # limits (16,383 tokens and 256 positions per lexeme).
+            query = "(" + " & ".join(f"'{t}'" for t in terms) + ")"
+            # Do not mistake v1.3.1 for v1.3 or enter prefix.alpha
+            # halfway through an identifier preserved by _TERM.
+            pattern = _START + "[^[:alnum:]]+".join(re.escape(t) for t in terms) + _END
+            clauses.append((query, pattern))
+        elif kind == "prefix":
+            # PostgreSQL splits some identifiers (dates, URLs) into
+            # several lexemes. They must still belong to one field,
+            # with the literal identifier prefix intact.
+            (term,) = terms
+            prefix_pattern = _START + re.escape(term) if re.search(r"[./@-]", term) else None
+            clauses.append((f"'{term}':*", prefix_pattern))
         else:
-            for term in _TERM.findall(words):
-                if len(term) >= 2:
-                    # PostgreSQL splits some identifiers (dates, URLs) into
-                    # several lexemes. They must still belong to one field,
-                    # with the literal identifier prefix intact.
-                    prefix_pattern = (
-                        _START + re.escape(term) if re.search(r"[./@-]", term) else None
-                    )
-                    clauses.append((f"'{term}':*", prefix_pattern))
-                elif term.isdigit():
-                    clauses.append((f"'{term}'", None))
+            clauses.append((f"'{terms[0]}'", None))
     return list(dict.fromkeys(clauses))
+
+
+def required_matches(significant: int) -> int:
+    """How many of the significant words `match=any` wants in a document:
+    two, or half of them rounded up if that is more; the only one if there
+    is one (ADR-0036)."""
+    return min(significant, max(2, -(-significant // 2)))
+
+
+def first_match_pattern(q: str) -> str | None:
+    """A regex for the place in a text where `q` first matches: any of its
+    words or phrases. It is looser than the query (any word, not all of
+    them) and never decides a match; it chooses the part of a long text a
+    snippet is cut from. Match it without case against `unaccent` of the
+    text, with `unaccent` applied to it too."""
+    found = [
+        "[^[:alnum:]]+".join(re.escape(t) for t in terms) + ("" if kind == "prefix" else _END)
+        for kind, terms in _terms(q)
+    ]
+    if not found:
+        return None
+    return "(?<![[:alnum:]])(?:" + "|".join(dict.fromkeys(found)) + ")"
 
 
 def build_tsquery(q: str, match: SearchMatch = "all") -> str | None:
     """Safe, indexable candidates. Phrases and identifiers are verified per field.
 
     Input is API-bounded, never silently cut to the first N words.
-    Bare words match prefixes; single letters are ignored, digits exact.
+    Bare words of three characters match prefixes, shorter ones exactly;
+    single letters and stop words are ignored, a lone digit is exact.
     Only parser-produced terms enter tsquery syntax, never raw user input.
     """
     return (" | " if match == "any" else " & ").join(c[0] for c in _clauses(q)) or None
@@ -74,13 +137,28 @@ def query_expression(q: str, match: SearchMatch = "all"):
     return _candidate_query(build_tsquery(q, match) or "")
 
 
+def _enough_words(vector, clauses: list[tuple[str, str | None]], field_match):
+    """`match=any`: the document has `required_matches` of the clauses."""
+
+    def has(query: str, pattern: str | None):
+        lexemes = vector.bool_op("@@")(_candidate_query(query))
+        return lexemes if pattern is None else and_(lexemes, field_match(pattern))
+
+    found = [has(query, pattern) for query, pattern in clauses]
+    needed = required_matches(len(clauses))
+    if needed == 1:
+        return or_(*found)
+    count = sum((case((clause, 1), else_=0) for clause in found), start=literal(0))
+    return count >= needed
+
+
 def _match(vector, fields: list, q: str, match: SearchMatch):
     clauses = _clauses(q)
     if not clauses:
         return false()
     candidate = vector.bool_op("@@")(query_expression(q, match))
     verifications = [(query, pattern) for query, pattern in clauses if pattern is not None]
-    if not verifications:
+    if not verifications and (match == "all" or required_matches(len(clauses)) == 1):
         return candidate
 
     def field_match(pattern: str):
@@ -92,14 +170,7 @@ def _match(vector, fields: list, q: str, match: SearchMatch):
 
     if match == "all":
         return and_(candidate, *(field_match(pattern) for _, pattern in verifications))
-    alternatives = [
-        and_(vector.bool_op("@@")(_candidate_query(query)), field_match(pattern))
-        for query, pattern in verifications
-    ]
-    bare = " | ".join(query for query, pattern in clauses if pattern is None)
-    if bare:
-        alternatives.append(vector.bool_op("@@")(_candidate_query(bare)))
-    return and_(candidate, or_(*alternatives))
+    return and_(candidate, _enough_words(vector, clauses, field_match))
 
 
 def search_filter(q: str, match: SearchMatch = "all") -> ColumnElement[bool]:

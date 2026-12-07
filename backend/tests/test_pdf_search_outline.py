@@ -7,6 +7,8 @@ headings of the Markdown that `file-mcp` serves, with their line numbers.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -15,7 +17,7 @@ from app.jobs.tasks import outline as outline_mod
 from app.models import Asset
 from app.outline_parser import cap_outline
 from app.pdf_markdown import snippet_probe
-from app.routes.mcp_assets.search import _snippet_position
+from app.routes.mcp_assets._snippets import snippet_positions
 from tests.conftest import login_as, mk_user
 from tests.pdf_factory import make_pdf, pdf_file
 
@@ -76,7 +78,8 @@ async def test_snippet_page_handles_titles_repeats_and_page_breaks(client, sessi
     assert asset is not None
 
     async def page(snippet: str) -> int | None:
-        return await _snippet_position(session, asset.id, snippet, "\f")
+        hit = SimpleNamespace(id=asset.id, kind="pdf_doc", snippet=snippet, snippet_start=None)
+        return (await snippet_positions(session, [hit], set())).get(asset.id)
 
     # The fragment starts in the title; the highlight decides.
     assert await page("Harbour notes Opening words about the <em>harbour</em>.") == 1

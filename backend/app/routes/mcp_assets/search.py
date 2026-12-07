@@ -12,17 +12,15 @@ from fastapi import Depends, Query
 from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import permissions
+from app import permissions, search_log
 from app.auth import CurrentUser
 from app.db import get_session
 from app.json_response import ORJSONResponse
 from app.models import Asset, User
-from app.pdf_markdown import snippet_probe
 from app.services import asset_security, doc_types, documents, graph_signals
 from app.services.asset_lifecycle import ArchiveView, listed
 from app.services.asset_projection import preview_summary
 from app.services.document_search import (
-    SEARCH_CONFIG,
     SearchMatch,
     build_tsquery,
     query_expression,
@@ -38,32 +36,7 @@ from app.util import now as utc_now
 from ._models import SearchHit, SearchPage, SearchSnippet
 from ._router import router
 from ._shared import metadata_filters
-
-_START_SEL, _STOP_SEL = "<em>", "</em>"
-_HEADLINE_OPTS = (
-    f"MaxFragments=3, MinWords=5, MaxWords=20, StartSel={_START_SEL}, StopSel={_STOP_SEL}"
-)
-
-
-async def _snippet_position(
-    session: AsyncSession, asset_id: UUID, snippet: str, separator: str
-) -> int | None:
-    """1-based page (form feed, PDF) or line (newline, md_single) of a
-    snippet, computed in the database so the text never leaves it. None
-    when the snippet comes from the title or summary only."""
-    probe = snippet_probe(snippet, start_sel=_START_SEL, stop_sel=_STOP_SEL)
-    if probe is None:
-        return None
-    pattern, word = probe
-    # substring + strpos instead of `regexp_instr`, which needs PostgreSQL 15.
-    matched = func.substring(Asset.search_content, pattern)
-    pos = func.coalesce(
-        func.nullif(func.strpos(Asset.search_content, matched), 0),
-        func.nullif(func.strpos(Asset.search_content, word), 0),
-    )
-    before = func.left(Asset.search_content, pos - 1)
-    position = func.length(before) - func.length(func.replace(before, separator, "")) + 1
-    return await session.scalar(select(position).where(Asset.id == asset_id))
+from ._snippets import snippet_columns, snippet_positions
 
 
 async def _withheld_hits(session: AsyncSession, user: User, rows: Sequence[Row[Any]]) -> set[UUID]:
@@ -133,6 +106,7 @@ async def search_with_snippets(
     Stable order: relevance, content change time, id; concurrent edits can
     still reorder offset pages.
     """
+    started = search_log.start()
     if doc_type:
         await doc_types.check_filter_keys(session, doc_type)
     tsq = build_tsquery(q, match)
@@ -169,18 +143,7 @@ async def search_with_snippets(
             .offset(offset)
         ).cte("page")
 
-        headline = func.ts_headline(
-            SEARCH_CONFIG,
-            func.concat_ws(
-                " ",
-                Asset.title,
-                Asset.summary,
-                func.ics_immutable_array_to_string(Asset.tags, " "),
-                Asset.search_content,
-            ),
-            tsquery,
-            _HEADLINE_OPTS,
-        ).label("snippet")
+        snippets_of, snippet_cols = snippet_columns(page, q, tsquery)
         stmt = (
             select(
                 page.c.id,
@@ -189,7 +152,7 @@ async def search_with_snippets(
                 page.c.kind,
                 page.c.score,
                 page.c.total_count,
-                headline,
+                *snippet_cols,
                 Asset.summary,
                 Asset.doc_type,
                 Asset.review_due_at,
@@ -202,6 +165,7 @@ async def search_with_snippets(
                 graph_signals.visible_successor_exists(user, page.c.id).label("superseded"),
             )
             .join_from(page, Asset, Asset.id == page.c.id)
+            .join(snippets_of, snippets_of.c.id == page.c.id)
             .order_by(page.c.score.desc(), page.c.changed_at.desc(), page.c.id.asc())
         )
         rows = (await session.execute(stmt)).all()
@@ -217,16 +181,14 @@ async def search_with_snippets(
     successors = await graph_signals.latest_successors(session, user, superseded)
     ends = await graph_signals.chain_ends(session, user, successors)
     withheld = await _withheld_hits(session, user, rows)
+    positions = await snippet_positions(session, rows, withheld)
 
     items = []
     now = utc_now()
     for row in rows:
         snippet_text = "" if row.id in withheld else (row.snippet or "")
-        snippet_page = snippet_line = None
-        if row.kind == "pdf_doc" and snippet_text:
-            snippet_page = await _snippet_position(session, row.id, snippet_text, "\f")
-        elif row.kind == "md_single" and snippet_text:
-            snippet_line = await _snippet_position(session, row.id, snippet_text, "\n")
+        snippet_page = positions.get(row.id) if row.kind == "pdf_doc" else None
+        snippet_line = positions.get(row.id) if row.kind == "md_single" else None
         snippets = (
             # The form feed only separates PDF pages in the blob; a snippet
             # across a page break shows it as the blank line around it.
@@ -263,5 +225,15 @@ async def search_with_snippets(
         offset=offset,
         limit=limit,
         has_more=offset + len(items) < total,
+    )
+    search_log.record(
+        "search-mcp",
+        started,
+        q=q,
+        match=match,
+        limit=limit,
+        offset=offset,
+        hits=len(items),
+        total=total,
     )
     return ORJSONResponse(page_out.model_dump(mode="json"))

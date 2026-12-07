@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import permissions
+from app import permissions, search_log
 from app.auth import CurrentUser
 from app.config import get_settings
 from app.db import get_session
@@ -108,6 +108,7 @@ async def assets_index(
         Query(description="`active` (default) leaves the archive out, `archived` lists only it."),
     ] = "active",
 ) -> Response:
+    started = search_log.start()
     # `shared_with_me`/`owned=False` narrow to assets reached through someone
     # else; admins ignore them.
     if user.acts_as_admin or (not shared_with_me and owned is not False):
@@ -209,6 +210,9 @@ async def assets_index(
         _encode_cursor(last_asset.updated_at, last_asset.id) if has_more and last_asset else None
     )
     page = AssetIndexPage(items=items, next_cursor=next_cursor)
+    if q:
+        # The index has one match mode and pages by cursor, so no total.
+        search_log.record("index", started, q=q, match="all", limit=limit, hits=len(items))
 
     accept = request.headers.get("accept", "")
     if "application/x-ndjson" in accept:

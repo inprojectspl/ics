@@ -70,7 +70,15 @@ async def test_all_words_any_words_phrases_and_relevance(client, session):
         assert orders[-1][0] == exact.slug
         assert set(orders[-1]) == {exact.slug, reversed_title.slug, body.slug, split.slug}
         assert {r["slug"] for r in await hits(client, path, '"sdlc ai"')} == {exact.slug, body.slug}
+        # With two significant words `any` wants both (ADR-0036), so the
+        # document with one of them is out; with three it wants two.
         assert {r["slug"] for r in await hits(client, path, "sdlc ai", match="any")} == {
+            exact.slug,
+            reversed_title.slug,
+            body.slug,
+            split.slug,
+        }
+        assert {r["slug"] for r in await hits(client, path, "sdlc alone ai", match="any")} == {
             exact.slug,
             reversed_title.slug,
             body.slug,
@@ -229,10 +237,14 @@ async def test_phrases_stay_in_one_field_and_survive_long_or_repetitive_text(cli
         found = {r["slug"] for r in await hits(client, path, '"alpha beta"')}
         assert found == {long_doc.slug, repeated.slug}
         assert await hits(client, path, '"beta gamma"') == []
-    # Broad mode must still respect each quoted phrase.
+    # Broad mode must still respect each quoted phrase: it wants two of the
+    # three parts, and the document with the words in separate fields has
+    # the word, not the phrase.
     assert {
         r["slug"]
-        for r in await hits(client, "/api/assets/search-mcp", '"alpha beta" missing', match="any")
+        for r in await hits(
+            client, "/api/assets/search-mcp", '"alpha beta" alpha missing', match="any"
+        )
     } == {long_doc.slug, repeated.slug}
 
 

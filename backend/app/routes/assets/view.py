@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import microapp_guard, permissions
+from app import microapp_guard, permissions, search_log
 from app.auth import CurrentUser
 from app.collections_io import (
     list_md_paths,
@@ -218,8 +218,18 @@ async def search_my_assets(
     Searches title, slug, summary, tags and extracted current content.
     Relevance order unless an explicit sort is supplied.
     """
+    started = search_log.start()
     result = await discover_assets(
         session, user, q=q, match=match, limit=limit, sort=sort, order=order
+    )
+    search_log.record(
+        "search",
+        started,
+        q=q,
+        match=match,
+        limit=limit,
+        hits=len(result["items"]),
+        total=result["total"],
     )
     return result["items"]
 
@@ -244,17 +254,30 @@ async def list_my_assets(
     `facets` adds counts over matching documents, independent of the page.
     Repeated `f=kind:value` values are OR within a kind, AND across kinds.
     """
+    started = search_log.start()
+    offset = (page - 1) * page_size
     result = await discover_assets(
         session,
         user,
         q=q,
         match=match,
         limit=page_size,
-        offset=(page - 1) * page_size,
+        offset=offset,
         sort=sort,
         order=order,
         scope=scope,
         filters=f or (),
         facets=facets,
     )
+    if q:
+        search_log.record(
+            "list",
+            started,
+            q=q,
+            match=match,
+            limit=page_size,
+            offset=offset,
+            hits=len(result["items"]),
+            total=result["total"],
+        )
     return {**result, "page": page, "page_size": page_size}

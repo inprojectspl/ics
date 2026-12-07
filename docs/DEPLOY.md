@@ -537,6 +537,68 @@ To turn the feature off again, deploy without the overlay: the app API
 answers `microapps_disabled`, their data stays in `ics_apps`, and a rollback
 or a later deploy must keep `-f compose.microapps.yaml` to keep them on.
 
+## Logs and search timing
+
+The API and the workers write structured logs to stdout, one JSON object per
+line (a readable line with `ICS_DEBUG=1`). `ICS_LOG_LEVEL` sets the level:
+`debug`, `info` (default), `warning`, `error` or `critical`. There is no
+metrics endpoint; collect the lines with the log agent of the host.
+
+Every search request writes one line:
+
+```json
+{"event": "search_request", "endpoint": "search-mcp", "duration_ms": 41.3,
+ "hits": 10, "total": 37, "limit": 10, "offset": 0, "match": "all",
+ "query_chars": 18, "query_words": 2, "level": "info",
+ "timestamp": "2026-12-02T08:30:00.000000Z"}
+```
+
+`endpoint` is `search` (`/api/assets/search`), `list` (`/api/assets?q=`),
+`index` (`/api/assets/index?q=`) or `search-mcp`. `duration_ms` is the time
+in the handler, `hits` the size of the returned page, `total` the number of
+matching documents (`null` for `index`, which pages by cursor). The text of
+the query is not in this line, only its length.
+
+**The access log does contain it.** uvicorn logs the request line of every
+call, and a search carries its words in the address (`?q=...`). Treat the
+access log as holding what people searched for: keep its retention short, or
+start the backend with `--no-access-log` and rely on the proxy's log without
+query strings.
+
+### Timing on the database side
+
+Two PostgreSQL settings show where search time goes. Both are set on the
+host, as `postgres`.
+
+`pg_stat_statements` counts calls and time per statement shape, without
+parameter values:
+
+```
+# /etc/postgresql/18/main/postgresql.conf
+shared_preload_libraries = 'pg_stat_statements'
+```
+
+```sql
+-- after a restart, once, in the ics database
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+SELECT calls, round(mean_exec_time::numeric, 1) AS mean_ms,
+       round(total_exec_time::numeric) AS total_ms, left(query, 80) AS query
+FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20;
+```
+
+`log_min_duration_statement` logs each statement slower than a threshold.
+By default PostgreSQL logs the bound parameters with it, and for ICS those
+are the words of a search and, on writes, the text of documents. Switch that
+off in the same change:
+
+```
+log_min_duration_statement = 500ms
+log_parameter_max_length = 0
+log_parameter_max_length_on_error = 0
+```
+
+
 ## Backups
 
 PostgreSQL runs on the host, so database backups are the host's job

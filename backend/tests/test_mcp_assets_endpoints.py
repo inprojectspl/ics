@@ -460,17 +460,17 @@ async def test_search_mcp_finds_doc_when_only_some_terms_match(client, session):
 
 @pytest.mark.asyncio
 async def test_search_mcp_ranks_more_term_matches_higher(client, session):
-    """OR with ranking: a document matching two terms ranks above a document
-    matching one."""
+    """`any` with ranking: a document matching all four terms ranks above a
+    document matching two of them, the fewest `any` accepts (ADR-0036)."""
     user = await mk_user(session)
     both = await mk_asset(session, user, title="Both")
     both.search_content = "vector database and chunk retrieval"
     one = await mk_asset(session, user, title="One")
-    one.search_content = "document retrieval in the pipeline"
+    one.search_content = "document retrieval for the vector pipeline"
     await session.commit()
     await _login(client, user)
 
-    r = await client.get("/api/assets/search-mcp?q=retrieval vector&match=any")
+    r = await client.get("/api/assets/search-mcp?q=retrieval vector database chunk&match=any")
     assert r.status_code == 200
     body = r.json()
     assert body["total"] == 2
