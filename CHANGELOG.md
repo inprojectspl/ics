@@ -217,6 +217,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Everyone signs in again once after the upgrade.
 - KaTeX 0.18.11 and mermaid 12.2.0 replace versions with a published advisory (prototype pollution
   bypassing KaTeX trust restrictions); both share one copy of KaTeX.
+- DOMPurify 3.5.1, which mermaid brings in, replaces 3.4.17 (GHSA-qm7q-q8h9-jg8q,
+  GHSA-hrxw-jjj6-2g2j: a `SAFE_FOR_TEMPLATES` bypass through nested forms).
 - Locking an account and an admin's **Revoke all tokens** also sign out the person's AI assistants
   connected through ics-mcp: their OAuth tokens are revoked, so they no longer work again once a
   lock ends.
