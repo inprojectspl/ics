@@ -396,7 +396,8 @@ The older discovery URLs under `/api/auth/oauth/.well-known/` remain supported.
 
 Pytest runs against a real PostgreSQL and Redis, in parallel through pytest-xdist. The script
 starts throwaway containers when `ICS_DATABASE_URL` and `ICS_REDIS_URL` are not set; it needs
-Docker and [`uv`](https://docs.astral.sh/uv/).
+Docker and [`uv`](https://docs.astral.sh/uv/). The PostgreSQL image carries pgvector; CI and the
+local compose files run the same one, and `ICS_TEST_PG_IMAGE` overrides it everywhere.
 
 ```bash
 scripts/test-backend.sh                        # all tests

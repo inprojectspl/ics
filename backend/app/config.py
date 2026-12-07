@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import Field, NonNegativeInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings refuses this value outside debug.
@@ -97,6 +97,14 @@ class Settings(BaseSettings):
     pdf_extract_max_chars: int = 5_000_000
     pdf_extract_memory_bytes: int = 2 * 1024 * 1024 * 1024
 
+    # Semantic index (ADR-0036). A document's text is cut into chunks of
+    # about this many tokens, by the estimate ICS reports to agents.
+    semantic_chunk_tokens: int = 700
+    # Input limit of the embedding model. The model drops what is over it
+    # without an error, so the chunker holds every chunk under it by a count
+    # of its own.
+    semantic_embedding_max_tokens: int = 2048
+
     # OCR of scanned PDF pages (ADR-0021). Runs in its own Arq queue, served
     # by the `ocr-worker` service, one child process per document.
     ocr_enabled: bool = True
@@ -134,6 +142,12 @@ class Settings(BaseSettings):
     office_convert_timeout_seconds: float = 60.0
     office_convert_max_chars: int = 5_000_000
     office_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
+
+    # HTML bundles (ADR-0036): the entry page becomes Markdown for search and
+    # for the read size, in a child process killed after the timeout. A page
+    # past either limit is stored without text.
+    html_convert_timeout_seconds: float = 60.0
+    html_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
 
     # S3-compatible storage, used when `storage_url` is `s3://<bucket>`. Credentials
     # stay out of the URL, which leaks into logs and traces (examples in .env.example).
@@ -191,6 +205,26 @@ class Settings(BaseSettings):
     vapid_private_key: str = ""
     vapid_subject: str = ""
 
+    # Semantic search (ADR-0036). Off by default: without a key there is no
+    # feature and no outbound call. Vectors come from an OpenAI-compatible
+    # endpoint (`POST {base_url}/embeddings`); the base URL is the one the
+    # OpenAI SDKs take, e.g. https://gateway.example.com/v1. The key goes to
+    # the backend and the indexing job only (compose.yaml).
+    semantic_enabled: bool = False
+    semantic_base_url: str = ""
+    semantic_api_key: SecretStr = SecretStr("")
+    semantic_model: str = ""
+    # Vector length asked from the model. It is part of the index profile, so
+    # changing it re-indexes every document.
+    semantic_dimensions: int = Field(768, ge=1, le=4096)
+    # Tell the model whether a text is a document or a query (`task_type`).
+    # Turn off for a server that rejects request fields it does not know.
+    semantic_task_types: bool = True
+    # Budget shared by indexing and queries, set below the provider's own
+    # quota: tokens per minute and per UTC day (0 = no cap).
+    semantic_tokens_per_minute: NonNegativeInt = 20_000
+    semantic_daily_tokens: NonNegativeInt = 0
+
     # Micro-applications (PoC). The shared Node.js broker serves every app on
     # its own origin `<scheme>://<name>.<app_host_suffix>`, `name` being a random
     # 8-character label reserved for good (the long `a-<asset hex>-prod` host
@@ -228,6 +262,15 @@ class Settings(BaseSettings):
             if host and len(hex_) == 32:
                 out[host] = hex_
         return out
+
+    @property
+    def semantic_active(self) -> bool:
+        """The semantic channel may call a provider: switched on and configured."""
+        return self.semantic_enabled and bool(
+            self.semantic_base_url
+            and self.semantic_model
+            and self.semantic_api_key.get_secret_value()
+        )
 
     @property
     def allowed_domain_list(self) -> list[str]:

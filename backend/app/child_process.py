@@ -17,6 +17,28 @@ from pathlib import Path
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
+# A parsing child reads untrusted file bytes, and the environment of its parent
+# holds every secret ICS is configured with: the database URL, the secret key,
+# storage and OAuth keys, the key of the embedding provider (ADR-0036). The
+# children import only pure modules and read no `ICS_*` variable, so none is
+# passed on; what a caller adds through `env` is. This keeps the variables out
+# of the child's environment. It is hygiene, not a sandbox: a child running as
+# the same user could still read its parent's environment through /proc.
+_WITHHELD_ENV_PREFIXES = ("ICS_",)
+
+
+def child_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of a child: the parent's without its `ICS_*` variables,
+    plus `extra`."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.upper().startswith(_WITHHELD_ENV_PREFIXES)
+    }
+    if extra:
+        env.update(extra)
+    return env
+
 
 @asynccontextmanager
 async def child(
@@ -28,7 +50,7 @@ async def child(
 ) -> AsyncIterator[asyncio.subprocess.Process]:
     """A running `python -m module args...` with piped stdin and stdout,
     killed and reaped on the way out if it is still alive. `env` is added
-    to the parent's environment."""
+    to the parent's environment minus its `ICS_*` variables (`child_env`)."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -38,7 +60,7 @@ async def child(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
         cwd=_BACKEND_ROOT,
-        env={**os.environ, **env} if env else None,
+        env=child_env(env),
         # asyncio's own default line limit is 64 KiB.
         limit=line_limit or 2**16,
     )

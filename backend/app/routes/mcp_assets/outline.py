@@ -22,6 +22,7 @@ from app.services.asset_projection import freshness_block
 from app.services.graph_compact import Shape
 from app.services.relation_views import outgoing_compact, outgoing_edges
 
+from ._content import gate_held_document
 from ._router import router
 
 
@@ -55,10 +56,12 @@ async def asset_outline(
     edges: bool = True,
     shape: Shape = "full",
 ) -> Response:
-    asset, _ = await permissions.get_asset_with_role(
+    asset, role = await permissions.get_asset_with_role(
         session, user=user, min_role="viewer", slug=slug
     )
     microapp_guard.refuse_source(asset)
+    # Headings are the document's content.
+    gate_held_document(asset, role)
     graph = await _graph_block(session, user, asset, edges=edges, shape=shape)
     # Freshness and edges change without a new outline, so they are in the ETag.
     digest = hashlib.sha256(orjson.dumps(graph)).hexdigest()[:16]

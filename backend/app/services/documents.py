@@ -59,6 +59,8 @@ class DocumentType:
     summary: Callable[[dict[str, Any]], dict[str, Any]]
     # OCR of pages without a text layer (ADR-0021); None when it does not apply.
     ocr: OcrSupport | None = None
+    # The Markdown body has one `## Page N` section per page of the original.
+    paged: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,9 +275,7 @@ async def apply_scan(asset: Asset, settings: Settings) -> dict[str, Any]:
     # Extracted text reaches agents like Markdown does, so it gets the same
     # advisory prompt-injection rule; the text is the derived file, not a parse.
     text = await markdown(asset, asset.version, settings)
-    findings += await asyncio.to_thread(
-        prompt_injection.scan_text, meta["entry_path"], text, with_lines=False
-    )
+    findings += await prompt_injection.scan_converted_text(meta["entry_path"], text)
     return apply_report(asset, report_of(findings))
 
 

@@ -26,6 +26,7 @@ from app.models import Asset, AssetVersion, PublicationReceipt, User
 from app.services import (
     asset_security,
     binding_publications,
+    bundle_text,
     documents,
     ocr,
     publications,
@@ -239,27 +240,31 @@ async def commit_new_version(
                 payload=audit_payload(result),
             )
         else:
-            # Markdown is read once for the prompt-injection scan and the search blob.
-            sources = (
-                await read_markdown_files(asset, settings)
-                if prompt_injection.is_markdown_kind(asset.kind)
-                else None
-            )
-            security = await asset_security.scan_and_apply(
-                asset, settings, session, actor=user, markdown_sources=sources
-            )
-            if converted is not None:
-                # The text is at hand; re-reading it would cost a derived-file
-                # round trip for nothing.
-                asset.search_content = documents.search_content_of(asset.kind, converted)
-                ocr_run = ocr.queue_after_write(
-                    session, asset, version, converted, settings, requested_by=created_by
-                )
+            if asset.kind == "html_bundle":
+                # Scan, search text and read size, from one conversion of the entry page.
+                security = await bundle_text.refresh(asset, settings, session, actor=user)
             else:
-                await search.refresh_search_content(asset, settings, sources=sources)
-            await read_size.refresh_read_tokens(
-                asset, settings, sources=sources, converted=converted
-            )
+                # Markdown is read once for the prompt-injection scan and the search blob.
+                sources = (
+                    await read_markdown_files(asset, settings)
+                    if prompt_injection.is_markdown_kind(asset.kind)
+                    else None
+                )
+                security = await asset_security.scan_and_apply(
+                    asset, settings, session, actor=user, markdown_sources=sources
+                )
+                if converted is not None:
+                    # The text is at hand; re-reading it would cost a derived-file
+                    # round trip for nothing.
+                    asset.search_content = documents.search_content_of(asset.kind, converted)
+                    ocr_run = ocr.queue_after_write(
+                        session, asset, version, converted, settings, requested_by=created_by
+                    )
+                else:
+                    await search.refresh_search_content(asset, settings, sources=sources)
+                await read_size.refresh_read_tokens(
+                    asset, settings, sources=sources, converted=converted
+                )
             await relation_extraction.extract_from_content(
                 session, asset, settings, user.id if user else created_by, converted=converted
             )

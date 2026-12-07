@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from urllib.parse import urlparse
 
@@ -283,16 +283,21 @@ async def apply_scan_if_html(
     settings: Settings,
     *,
     trusted_hosts: frozenset[str] | None = None,
+    text_findings: Sequence[Finding] = (),
 ) -> dict | None:
     """Scan an html_bundle asset and store the result (`apply_report`);
-    returns the audit summary, or None for other kinds."""
+    returns the audit summary, or None for other kinds. `text_findings` are
+    findings about the bundle's converted text, reported with the files'."""
     if asset.kind != "html_bundle":
         return None
-    return apply_report(asset, await scan_bundle(asset, settings, trusted_hosts=trusted_hosts))
+    report = await scan_bundle(asset, settings, trusted_hosts=trusted_hosts)
+    if text_findings:
+        report = report_of([*report.findings, *text_findings], report.external_hosts)
+    return apply_report(asset, report)
 
 
-def report_of(findings: list[Finding]) -> ScanReport:
-    return ScanReport(status=_aggregate(findings), findings=findings)
+def report_of(findings: list[Finding], external_hosts: list[str] | None = None) -> ScanReport:
+    return ScanReport(_aggregate(findings), findings, external_hosts)
 
 
 def apply_report(asset: Asset, report: ScanReport) -> dict:

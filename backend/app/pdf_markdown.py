@@ -71,6 +71,10 @@ def pages_markdown(
     return "\n\n".join(parts)
 
 
+# Lines `with_title` puts before the body: the heading and a blank line.
+TITLE_LINES = 2
+
+
 def with_title(title: str | None, body: str, *, untitled: str = "PDF document") -> str:
     heading = f"# {title.strip()}" if title and title.strip() else f"# {untitled}"
     return f"{heading}\n\n{body}\n" if body else f"{heading}\n"

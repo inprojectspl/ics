@@ -19,10 +19,14 @@ from app.html_bundle import binary_file_detail, content_type_for
 from app.json_response import ORJSONResponse
 from app.models import Asset
 from app.routes._version_param import VersionParam, resolve_version_or_404, version_echo
-from app.services import documents
 from app.services.asset_projection import freshness_block
 
-from ._content import ensure_mcp_file_kind, load_agent_text, resolve_target_path
+from ._content import (
+    ensure_mcp_file_kind,
+    gate_held_document,
+    load_agent_text,
+    resolve_target_path,
+)
 from ._router import router
 from ._shared import _MAX_LINES_RANGE, _MCP_BASE64_MAX_BYTES
 
@@ -81,12 +85,7 @@ async def file_with_line_range(
         session, user=user, min_role="viewer", slug=slug
     )
     microapp_guard.refuse_source(asset)
-    if documents.is_document(asset.kind) and permissions.is_read_only(role):
-        # A document held for review is withheld from read-only roles on
-        # every content path (`/doc`, `/download`, `/pdf` too).
-        from app.routes.assets import assert_bundle_renderable_for_visitors
-
-        assert_bundle_renderable_for_visitors(asset)
+    gate_held_document(asset, role)
     ensure_mcp_file_kind(asset, "file-mcp")
     settings = get_settings()
     v = resolve_version_or_404(asset, version)

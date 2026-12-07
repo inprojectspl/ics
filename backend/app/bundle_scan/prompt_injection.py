@@ -86,6 +86,16 @@ def scan_text(path: str, text: str, *, with_lines: bool = True) -> list[Finding]
     ]
 
 
+async def scan_converted_text(path: str, text: str) -> list[Finding]:
+    """`scan_text` off the event loop, for text converted from another
+    format (a document, a bundle's entry page). Without line numbers: they
+    would be lines of the conversion, not of the file."""
+    # Markdown escapes of the conversion would split markers such as
+    # `<|im_start|>`.
+    plain = text.replace("\\_", "_").replace("\\*", "*")
+    return await asyncio.to_thread(scan_text, path, plain, with_lines=False)
+
+
 def is_markdown_kind(kind: str) -> bool:
     return kind in ("md_single", "md_collection")
 

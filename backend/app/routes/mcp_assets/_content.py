@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import permissions
 from app.agent_markdown import markdown_converter
 from app.collections_io import decode_text, normalize_collection_path, read_bytes_at_version
 from app.config import Settings
@@ -33,6 +34,17 @@ def ensure_mcp_file_kind(asset: Asset, endpoint: str) -> None:
             "unsupported_kind",
             f"{endpoint} supports {'/'.join(sorted(_MCP_FILE_KINDS))} only",
         )
+
+
+def gate_held_document(asset: Asset, role: permissions.EffectiveRole) -> None:
+    """410 `bundle_withheld` for a read-only role on a document held for
+    review: withheld on every path that carries its content (ADR-0014), the
+    converted text and its headings like `/doc`, `/download` and `/pdf`.
+    Bundle files are read as source, never rendered, so bundles pass."""
+    if documents.is_document(asset.kind) and permissions.is_read_only(role):
+        from app.routes.assets import assert_bundle_renderable_for_visitors
+
+        assert_bundle_renderable_for_visitors(asset)
 
 
 async def resolve_target_path(

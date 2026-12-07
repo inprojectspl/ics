@@ -46,6 +46,20 @@ x-notifications-env: &notifications-env
   ICS_NOTIFICATIONS_DIGEST_HOUR: ${ICS_NOTIFICATIONS_DIGEST_HOUR:-8}
   ICS_NOTIFICATIONS_TIMEZONE: ${ICS_NOTIFICATIONS_TIMEZONE:-Europe/Warsaw}
 
+x-semantic-env: &semantic-env
+  # Semantic search (ADR-0036), optional: off while ICS_SEMANTIC_ENABLED is 0 or
+  # the key is empty. Merge this block into `backend` and the indexing job only,
+  # never into a block the other workers share: `ocr-worker` and `sheets-worker`
+  # copy `arq-worker`'s environment, and the key must not reach them.
+  ICS_SEMANTIC_ENABLED: ${ICS_SEMANTIC_ENABLED:-0}
+  ICS_SEMANTIC_BASE_URL: ${ICS_SEMANTIC_BASE_URL:-}
+  ICS_SEMANTIC_API_KEY: ${ICS_SEMANTIC_API_KEY:-}
+  ICS_SEMANTIC_MODEL: ${ICS_SEMANTIC_MODEL:-}
+  ICS_SEMANTIC_DIMENSIONS: ${ICS_SEMANTIC_DIMENSIONS:-768}
+  ICS_SEMANTIC_TASK_TYPES: ${ICS_SEMANTIC_TASK_TYPES:-1}
+  ICS_SEMANTIC_TOKENS_PER_MINUTE: ${ICS_SEMANTIC_TOKENS_PER_MINUTE:-20000}
+  ICS_SEMANTIC_DAILY_TOKENS: ${ICS_SEMANTIC_DAILY_TOKENS:-0}
+
 services:
   backend:
     build:
@@ -129,8 +143,9 @@ services:
       ICS_LOCKOUT_THRESHOLD: ${ICS_LOCKOUT_THRESHOLD:-10}
       ICS_LOCKOUT_MINUTES: ${ICS_LOCKOUT_MINUTES:-15}
 
-      # SMTP (optional) and notifications: shared with `arq-worker`.
-      <<: [*smtp-env, *notifications-env, *google-sheets-env]
+      # SMTP (optional) and notifications: shared with `arq-worker`. The
+      # semantic search block is for `backend` alone (see its comment).
+      <<: [*smtp-env, *notifications-env, *google-sheets-env, *semantic-env]
     volumes:
       # Used only with ICS_STORAGE_URL=fs://...; harmless with S3/R2.
       - asset_storage:/data/storage

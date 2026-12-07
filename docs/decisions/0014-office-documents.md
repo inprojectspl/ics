@@ -86,7 +86,9 @@ is shared instead of copied.
    or `file://` (loaded on open; a UNC path also leaks the NTLM hash).
    Hyperlinks are not reported. A held document is withheld from guests on
    every path that carries its content: `/doc`, `/download`, `/pdf`,
-   share resolve and, for read-only roles, `file-mcp`.
+   share resolve and, for read-only roles, `file-mcp`, `/outline` (headings)
+   and the snippets of `search-mcp`. The search hit itself stays, with its
+   title and summary, like the document's row in a listing.
 
 Out of scope: editing in the browser, images (never extracted; marked
 `[image]` in the text), OCR, password-protected files, spreadsheets and

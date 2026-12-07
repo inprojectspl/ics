@@ -107,6 +107,7 @@ register(
             "text_page_count": meta["text_page_count"],
             "ocr_page_count": meta.get("ocr_page_count", 0),
         },
+        paged=True,
         ocr=OcrSupport(
             overlay=_ocr_overlay,
             pages_without_text=_pages_without_text,

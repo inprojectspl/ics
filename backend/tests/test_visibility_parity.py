@@ -9,6 +9,10 @@ Matrix: 8 principals x 5 assets (plain / project / direct-share /
 assigned to a second project (ADR-0017) / soft-deleted), all tagged with a unique nonce in title and content. The index
 is scoped with `q=` (title substring), search runs full-text; both return
 exactly the same expected set of slugs.
+
+A second matrix covers content rather than visibility: a document held for
+review (ADR-0014) stays listed for every role with access, but each path
+that carries its text answers by role, read-only roles getting none of it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ import pytest
 from app.slug import generate_slug
 from tests.conftest import login_as as _login
 from tests.conftest import mk_admin, mk_asset, mk_user
+from tests.office_factory import make_docx, office_file
+from tests.pdf_factory import make_pdf, pdf_file
 
 
 async def _seed_matrix(session):
@@ -227,3 +233,156 @@ async def test_context_pack_follows_matrix_with_graph_access(client, session):
         pack = {d["slug"] for d in r.json()["documents"]}
         assert pack == (set() if name in shared_only else expected), name
         assert "hidden_count" not in r.json(), name
+
+
+async def _seed_held_document(client, session, monkeypatch, *, upload, files):
+    """A document the scanner holds for review (critical, no bypass) with one
+    reader per role. The flag says whether the role may read its content;
+    `None` is no access at all."""
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.jobs.tasks import outline as outline_mod
+    from app.models import Asset, AssetShare, Project, ProjectMember
+
+    owner = await mk_user(session)
+    project_editor = await mk_user(session)
+    project_viewer = await mk_user(session)
+    share_editor = await mk_user(session)
+    share_viewer = await mk_user(session)
+    admin = await mk_admin(session)
+    stranger = await mk_user(session)
+    project = Project(slug=generate_slug(), name=f"Held {generate_slug(8)}", created_by=owner.id)
+    session.add(project)
+    await session.commit()
+
+    await _login(client, owner)
+    r = await client.post(upload, files=files)
+    assert r.status_code == 201, r.text
+    asset = await session.scalar(select(Asset).where(Asset.slug == r.json()["slug"]))
+    assert asset is not None
+    assert asset.security_status == "critical"
+    assert not asset.security_bypass
+    asset.project_id = project.id
+    accepted = datetime.now(UTC)
+    session.add_all(
+        [
+            ProjectMember(
+                project_id=project.id,
+                user_id=project_editor.id,
+                role="editor",
+                accepted_at=accepted,
+            ),
+            ProjectMember(
+                project_id=project.id,
+                user_id=project_viewer.id,
+                role="viewer",
+                accepted_at=accepted,
+            ),
+            AssetShare(asset_id=asset.id, user_id=share_editor.id, role="editor"),
+            AssetShare(asset_id=asset.id, user_id=share_viewer.id, role="viewer"),
+        ]
+    )
+    await session.commit()
+
+    # A job builds the outline; run it so the roles that may read get headings.
+    # The job writes through its own session, so reload the row in this one.
+    monkeypatch.setattr(
+        outline_mod, "SessionLocal", async_sessionmaker(session.bind, expire_on_commit=False)
+    )
+    await outline_mod.rebuild_outline({}, str(asset.id))
+    await session.refresh(asset)
+
+    principals = {
+        "owner": (owner, True),
+        "project_editor": (project_editor, True),
+        "share_editor": (share_editor, True),
+        "admin": (admin, True),
+        "project_viewer": (project_viewer, False),
+        "share_viewer": (share_viewer, False),
+        "stranger": (stranger, None),
+    }
+    return asset, principals
+
+
+async def _search_hit(client, word: str, slug: str) -> dict | None:
+    r = await client.get("/api/assets/search-mcp", params={"q": word})
+    assert r.status_code == 200, r.text
+    return next((hit for hit in r.json()["items"] if hit["slug"] == slug), None)
+
+
+_HELD_WORD = f"heldword{generate_slug(10)}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("upload", "files", "viewer_path"),
+    [
+        (
+            "/api/assets/document",
+            office_file(
+                "held.docx",
+                make_docx(
+                    [("h1", f"Chapter {_HELD_WORD}"), ("p", f"Body {_HELD_WORD} text.")],
+                    macros=True,
+                ),
+            ),
+            "doc",
+        ),
+        (
+            "/api/assets/pdf",
+            pdf_file("held.pdf", make_pdf([f"Body {_HELD_WORD} text."], launch=True)),
+            "pdf",
+        ),
+    ],
+    ids=["office-macros", "pdf-launch"],
+)
+async def test_held_document_content_follows_the_role_on_every_content_path(
+    client, session, fs_storage, monkeypatch, upload, files, viewer_path
+):
+    """ADR-0014: a document held for review is withheld from read-only roles
+    on every path that carries its content. Search keeps the hit (title,
+    summary) and drops the snippet; the reads answer 410. Editors and above
+    are unaffected, and an admin bypass opens every path to every reader.
+
+    `viewer_path` is the kind's own reader payload: `/doc` carries an Office
+    document's converted text, `/pdf` the PDF itself."""
+    asset, principals = await _seed_held_document(
+        client, session, monkeypatch, upload=upload, files=files
+    )
+    slug, title = asset.slug, asset.title
+    content_paths = [
+        f"/api/assets/by-slug/{slug}/{name}"
+        for name in ("file-mcp", "outline", "download", viewer_path)
+    ]
+
+    async def check(*, bypassed: bool) -> None:
+        for name, (principal, reads) in principals.items():
+            await _login(client, principal)
+            hit = await _search_hit(client, _HELD_WORD, slug)
+            if reads is None:
+                assert hit is None, name
+            else:
+                assert hit is not None, name
+                assert hit["title"] == title, name
+                if reads or bypassed:
+                    assert f"<em>{_HELD_WORD}</em>" in hit["snippets"][0]["text"], name
+                else:
+                    assert hit["snippets"] == [], name
+
+            for path in content_paths:
+                r = await client.get(path)
+                if reads is None:
+                    assert r.status_code == 404, (name, path)
+                elif reads or bypassed:
+                    assert r.status_code == 200, (name, path, r.text[:200])
+                else:
+                    assert r.status_code == 410, (name, path)
+                    assert r.json()["code"] == "bundle_withheld", (name, path)
+                    assert _HELD_WORD not in r.text, (name, path)
+
+    await check(bypassed=False)
+
+    asset.security_bypass = True
+    await session.commit()
+    await check(bypassed=True)

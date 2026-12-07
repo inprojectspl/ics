@@ -1,0 +1,294 @@
+# Hybrid document search: bundle text in the word index, a semantic channel in PostgreSQL
+
+Status: accepted, not implemented yet (amends [ADR-0026](0026-unified-document-search.md))
+
+Scope: `backend/app/search.py`, `backend/app/services/document_search.py`,
+`backend/app/routes/mcp_assets/search.py`, the two HTML bundle creation
+routes, a new `backend/app/services/search_index/` package with its background
+job, new tables for index state, chunks and vectors, the `ICS_SEMANTIC_*`
+settings and the `ics-mcp` tool `ics_assets_search`.
+
+## Context
+
+ADR-0026 gave every discovery endpoint one PostgreSQL full-text query. It
+also set three limits on purpose: HTML bundles are found by metadata only,
+every accepted word is used, and there is no vector storage until measured
+scale or requirements such as morphology or semantic retrieval justify it.
+
+Measurements on the production instance in November 2026, through the
+account of an ordinary user (194 visible documents, about 3.2 million tokens
+counting the entry page of each bundle):
+
+- About four fifths of that text is in HTML bundles, which the index does not
+  see. For four test topics, 47 to 89% of the documents that mention the
+  topic at least five times are bundles.
+- Even with several word variants per topic, search returns 14 to 55% of
+  such documents. Finding the rest means opening documents: 0.65 to 1.75
+  million tokens per topic for an agent.
+- Six questions in natural language return 0 to 5 documents with the default
+  all-words matching and 69 to 137 with `match=any`, mostly noise, because
+  function words are prefixes too (`do` matches 127 of 191 documents).
+- The inflected form decides the result (`uprawnienie` 2 documents,
+  `uprawnień` 14), and so does the language (`permissions` 0, `uprawnienia`
+  10).
+- What works and has to stay: a full title ranks first (30 of 30),
+  identifiers and accent-insensitive matching work, and results follow
+  permissions at once.
+
+"Mentions" are keyword counts, not human judgment, and the corpus is one
+account's view. [ADR-0016](0016-asset-relation-graph.md) expects up to 20
+thousand documents, so the cost of reading instead of finding grows with the
+corpus.
+
+## Problem
+
+1. Which text of an HTML bundle is searchable, and what that does to
+   duplicate suggestions and the advisory scans.
+2. How a question in natural language, an inflected form or a synonym finds a
+   document without losing exact titles, identifiers, the immediate
+   consistency of the word index and live permissions.
+3. Where vectors live, who computes them, what leaves the instance, and how
+   an installation that wants none of it stays unaffected.
+
+## Decision
+
+### Options for finding documents by meaning
+
+| Option | Rough cost | Verdict |
+|---|---|---|
+| 1. Words only: a Polish stemmer and a synonym table | 1 to 2 weeks | Deferred. A stemmer conflicts with accent-insensitive matching (`ics_search` runs `unaccent` before `simple`), with prefix matching while typing and with exact quoted phrases. A Hunspell dictionary must exist on every database host and in every test image, or migrations fail. PostgreSQL 19 ships a Polish Snowball stemmer, which removes only the file problem. |
+| 2. Vectors in the same PostgreSQL (`pgvector`), embeddings from an external model | 3 to 5 weeks | **Chosen.** One database, one visibility predicate, no second copy of the access model. |
+| 3. A separate search service or vector database | 4 to 8 weeks plus operations | Rejected. Another service to run and back up, permissions evaluated outside PostgreSQL, a second consistency model. Nothing in the measured scale needs it. |
+| 4. A local embedding model | as 2, plus compute | Not now: the hosts have no spare CPU or GPU for it. The provider interface keeps it possible. |
+
+The word channel stays and stays synchronous. The semantic channel is
+derived, asynchronous and optional: its delay or failure never breaks search.
+Until each step below ships, the code follows ADR-0026.
+
+### 1. Text of HTML bundles in the word index
+
+- `search_content` of an `html_bundle` is its pages converted to Markdown
+  (`html_to_markdown`): first the entry page, then every `.html` and `.htm`
+  page and the `.md` and `.txt` files of the bundle. Micro-applications stay
+  metadata-only.
+- The text is computed on every write, by the two creation routes as well as
+  `commit_new_version`, from the conversion `read_size` already does.
+- Converting uploaded HTML follows the rule for untrusted files: a child
+  process with a time and a memory limit (`app/child_process.py`), not a
+  thread inside the row lock.
+- The text holds no embedded image data and no hidden elements: today's
+  conversion keeps an `<img>` with a `data:` URI as megabytes of base64. A
+  block repeated on many pages (navigation, a footer) is kept once. File
+  names mark boundaries for citations; they are not searchable words.
+- What the conversion drops stays unsearchable: text that a page's scripts
+  render, and labels inside inline SVG.
+- Length: the whole text is stored, as for every other kind; words past the
+  1 MiB vector limit are not candidates (migration 0054). A lower cap for
+  bundles is a setting, chosen from the coverage measurement.
+- Duplicates: `content_hash` is generated from `search_content` and drives
+  the "certain duplicate" suggestion. Equal converted text does not prove
+  equal bundles, because scripts, data and images are outside it. Bundles
+  therefore never become certain duplicates on the hash alone; they remain
+  candidates by title. An empty conversion is stored as no text, so empty
+  bundles do not share a hash.
+- The converted text passes the advisory prompt-injection rule
+  (`prompt_injection_suspect`, a warning that never blocks) that Markdown and
+  document text already pass, since agents find and read it the same way.
+- Existing bundles get their text from a one-off backfill that runs in
+  batches and keeps `updated_at`, which would otherwise reorder lists and
+  change "modified since" feeds.
+
+### 2. Query language
+
+ADR-0026 says "All accepted words are used". From now on:
+
+- A short, explicit list of Polish and English function words is ignored
+  unless quoted. A query of such words only matches nothing.
+- A word shorter than three characters is an exact term, not a prefix (digits
+  and quoted phrases as before), so abbreviations keep working.
+- `match=any` requires at least two significant words, or half of them
+  rounded up if that is more; a single significant word must match.
+
+The rule is the same on all four discovery endpoints and in the browser,
+which mirrors the minimum length. Prefixes are still not a stemmer and quotes
+still mean exact adjacency.
+
+### 3. Semantic channel
+
+**Index.** `search_content` of each document is cut into chunks of about 700
+tokens along headings, pages or files. Each chunk has a locator that the
+existing versioned read can open: file and line range, page, or heading
+anchor. Every document also gets a card chunk (title, summary, tags), so
+micro-applications and documents without text are found by meaning too.
+Chunks and vectors describe the current version only; earlier versions stay
+readable through `?version=N` and are not indexed.
+
+**Staying current.** ICS has no change stream to rely on, so staleness is
+read from data, not from events. One state row per document stores the
+indexed `version`, the existing `content_hash` (migration 0040) and a
+fingerprint of the card. A periodic job compares them with the live row. OCR,
+which changes text inside one version, is caught by the hash. Embeddings are
+computed outside any transaction. One short transaction then replaces all
+chunks and vectors of the document and writes the state, but only if version,
+hash and card are still what was read; otherwise the result is dropped and
+the document is picked up again. A failed attempt sets a next attempt time
+with a growing delay; nothing stays failed for good. Purging a document or an
+account removes state, chunks and vectors by foreign-key cascade.
+
+**Access.** Permissions, archive, trash and the hold on a document that
+waits for an administrator are evaluated at query time against live rows,
+with the predicate the word channel uses (`visible_assets_filter`). They are
+never copied into the index. Passages follow the content rule of
+[ADR-0014](0014-office-documents.md): text of a held document is not
+returned to read-only roles.
+
+**Query.** `GET /api/assets/search-mcp` gains `mode=keyword|hybrid`, default
+`keyword`. In `hybrid` mode the question is embedded once (cached in the
+cache Redis), the nearest chunks are taken from visible documents whose index
+is current, reduced to the best chunk per document, and fused with the word
+channel at document level by reciprocal rank, with exact title and identifier
+matches kept on top. A hit keeps today's shape and adds `passages` (text,
+locator, version); the response adds `semantic: ready|partial|off|error`. A
+document with a stale or missing index is absent from the semantic channel
+only and is never cited from old text. A provider failure or refusal returns
+the word result with `semantic: error`. Changing the default mode and adding
+the mode to the web app are separate decisions after measurement.
+
+**Vectors.** `halfvec(768)` compared by cosine distance: about 1.5 KB per
+chunk, stored in the row. 1,536 dimensions in full precision are 6 KB per
+chunk, stored out of line and slower to scan. Exact scan to begin with. An
+HNSW index is a later step for scale; filtered by permissions it needs
+iterative scan, so `pgvector` 0.8 or newer. Model name, dimension and chunker
+version form the index profile; a change of profile re-indexes in the
+background.
+
+### 4. `pgvector` is optional
+
+| Option | Cost | Verdict |
+|---|---|---|
+| Hard requirement: a migration creates the vector table | lowest | Rejected. Every installation and every test image would need the extension before upgrading, also where semantic search is never enabled, and the dimension would be fixed in a migration although it is configuration. |
+| Conditional migration: create the table if the extension is there | low | Rejected. An instance where the extension arrives after the migration never gets the table. |
+| Created when the feature is enabled | 1 to 2 days more | **Chosen.** |
+
+Ordinary migrations add the state and chunk tables, which use no vector type.
+The vector table is created by an idempotent command run when the feature is
+switched on, with the configured dimension. `CREATE EXTENSION vector` is the
+database administrator's step: the application role is not expected to be a
+superuser and existing migrations create trusted extensions only. Without
+the extension ICS starts and works as before; with the feature enabled and
+the extension missing, the command says what the administrator has to do.
+The schema drift test leaves the vector table out explicitly. Test images
+carry `pgvector`, so the semantic tests run everywhere.
+
+### 5. Embedding provider and what leaves the instance
+
+- Embeddings come from an external model behind an OpenAI-compatible
+  endpoint (`POST /v1/embeddings`). ICS holds a base URL, a key and a model
+  name and needs no vendor client. The first deployment calls Google's
+  `gemini-embedding-001` through a LiteLLM gateway: text only, 2,048 input
+  tokens, 3,072 dimensions reduced to 768 on request. Reduced vectors are not
+  normalised, hence cosine distance. Documents and queries are embedded with
+  the retrieval task types for documents and for queries.
+- `gemini-embedding-2` was considered and not chosen now: it is multimodal,
+  takes 8,192 input tokens and is the announced successor, but the gateway
+  does not offer it. It takes the task as a prompt prefix instead of a
+  parameter, and its vectors are not comparable with the older model's. The
+  provider layer therefore exposes "document vector" and "query vector" and
+  hides how a model is told which is which.
+- The model cuts text over its input limit silently, so the chunker enforces
+  the limit itself.
+- With the feature on, the text of every chunk, every document card and every
+  hybrid query goes to the gateway and on to the model provider. No user
+  identity and no permissions are sent. Before enabling it, the operator
+  checks the provider's terms for the plan in use and whether the gateway
+  stores request content.
+- Off by default: no key, no feature, no outbound call. A fresh installation
+  behaves that way. A document's managers can exclude a single document: its
+  chunks and vectors are deleted and it remains findable by words.
+- The key is given to the backend and the indexing job only. It must not
+  reach the shared environment of other workers or the child processes that
+  parse uploads, which inherit their parent's environment.
+- Indexing is paced by a tokens-per-minute limit and a daily budget set below
+  the provider's quota, which indexing and queries share. A rate-limit
+  refusal means wait and retry, not a failed document. Logs carry counts and
+  codes, never document or query text; enabling and disabling are audited.
+
+### Not decided here
+
+- Text inside the images of a bundle. With a text-only embedding model it can
+  enter only as OCR text, which would extend
+  [ADR-0021](0021-document-ocr.md) beyond PDF pages. That waits for the
+  measurement of how much content images hold.
+- Text that a bundle's scripts render in the browser. ICS has no headless
+  browser; a study decides whether it is worth one.
+- Polish stemming and synonyms (option 1): after the hybrid measurement shows
+  what the semantic channel does not recover.
+
+## Reactivation trigger
+
+- Exact scan exceeds the latency budget, or chunks pass a few hundred
+  thousand: add HNSW.
+- The embedding model is withdrawn (the provider lists `gemini-embedding-001`
+  for shutdown not before 2028-05-14), image embeddings are wanted, or the
+  measurement favours another model: change the profile and embed everything
+  again.
+- The hybrid measurement still loses inflected forms or synonyms: revisit
+  option 1.
+- A deployment may not send text to an external model: add a local provider.
+
+## Consequences
+
+- ADR-0026 no longer holds in three places: bundles have content in the
+  index, not every accepted word is used, and vectors are stored, though
+  inside PostgreSQL and with no external cluster. Its ranking, phrase
+  verification, visibility and pagination contract stand.
+- The word index grows several times with bundle text: about four times on
+  the measured account with entry pages alone, more with every page. Chunks
+  and vectors add tens of megabytes at the measured size and several
+  gigabytes at 20 thousand documents.
+- The semantic channel lags by minutes and depends on a provider's quota and
+  availability. The word channel does not.
+- With the feature on, document text leaves the instance. That is the
+  operator's choice per installation and a manager's choice per document.
+- Bundles gain a `content_hash` but still never count as certain duplicates.
+- A bundle whose text raises the advisory prompt-injection rule shows a
+  warning it did not show before.
+
+## Rollout and validation
+
+Order: bundle text for new writes, then the backfill; the query language;
+state and chunk tables; provider, chunker and indexing job; the hybrid query;
+ICS-MCP. Every step is inert until used: without a key nothing calls out, and
+`mode` defaults to `keyword`.
+
+Tests use real PostgreSQL with `pgvector` and a stub provider with known
+vectors: the document lifecycle (create, edit, edit during indexing, OCR
+completion, version restore, title change, trash and restore, purge,
+exclusion, profile change), two workers on one document, a provider outage
+and a rate limit, and the visibility matrix of `test_visibility_parity.py`
+extended to hybrid mode. A query for an exact title or identifier returns the
+same first hit in both modes.
+
+Before the default mode changes, an offline measurement on at least 120
+questions with human relevance judgments compares words, vectors and hybrid
+(Recall@10, nDCG@10, MRR, and the tokens an agent spends to reach 90% of the
+relevant documents) and settles chunk size, dimension and fusion settings.
+
+## References
+
+- [ADR-0026](0026-unified-document-search.md) (amended here),
+  [ADR-0014](0014-office-documents.md) (held documents),
+  [ADR-0016](0016-asset-relation-graph.md) (expected scale),
+  [ADR-0021](0021-document-ocr.md) (OCR and its worker).
+- `backend/app/search.py`, `backend/app/html_markdown.py`,
+  `backend/app/services/read_size.py`,
+  `backend/app/services/asset_versions.py`,
+  `backend/app/services/document_search.py`,
+  `backend/app/services/duplicate_suggestions.py`,
+  `backend/app/bundle_scan/prompt_injection.py`,
+  `backend/app/child_process.py`, migrations 0040, 0044 and 0054.
+- [pgvector](https://github.com/pgvector/pgvector): `halfvec`, HNSW and
+  iterative index scans.
+- [Gemini API embeddings](https://ai.google.dev/gemini-api/docs/embeddings).
+- [PostgreSQL 19 release notes](https://www.postgresql.org/docs/19/release-19.html):
+  Polish Snowball stemmer.

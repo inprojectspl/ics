@@ -184,3 +184,29 @@ async def test_share_mode_skipped_for_critical_bundle(client, session, fs_storag
 
     assert r.status_code == 201, r.text
     assert await _links(session, r.json()["id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_every_upload_is_scanned_also_right_after_another_one(client, session, fs_storage):
+    """The scan reads the files of version 1. The new row used to get its
+    version only at its first flush, and with the CDN allowlist cached by an
+    earlier scan nothing flushed before this one: the bundle was scanned as an
+    empty tree and stored as clean, without a read size."""
+    user = await mk_user(session)
+    await session.commit()
+    await login_as(client, user)
+    page = "<!doctype html><body><p>words</p><script>eval(atob('YWxlcnQoMSk='))</script></body>"
+
+    seen = []
+    for n in range(2):
+        r = await client.post(
+            "/api/assets/html-json",
+            json=_body(title=f"Risky {n}", files=[{"path": "index.html", "content_text": page}]),
+        )
+        assert r.status_code == 201, r.text
+        read_tokens = await session.scalar(
+            select(Asset.read_tokens).where(Asset.slug == r.json()["slug"])
+        )
+        seen.append((r.json()["security_status"], read_tokens is not None))
+
+    assert seen == [("critical", True), ("critical", True)]

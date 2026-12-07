@@ -1,9 +1,9 @@
 """Owner-side asset search.
 
 Covers (a) `search.compute_search_content` correctly concatenates .md
-files and skips html_bundle, (b) the /search endpoint matches by title
-and by indexed content, respects owner isolation and the soft-delete
-filter.
+files and converts an html_bundle's entry page, (b) the /search endpoint
+matches by title and by indexed content, respects owner isolation and the
+soft-delete filter.
 """
 
 from datetime import UTC
@@ -113,8 +113,28 @@ async def test_compute_concatenates_md_files(tmp_path: Path, session, owner):
 
 
 @pytest.mark.asyncio
-async def test_compute_skips_html_bundle(tmp_path: Path, session, owner):
+async def test_compute_converts_the_entry_page_of_an_html_bundle(tmp_path: Path, session, owner):
+    """ADR-0036: a bundle's text is its entry page as Markdown. Without a
+    page, or with one that holds no text, the bundle has none."""
     asset = await _mk_asset(session, owner=owner, kind="html_bundle")
+    asset.entry_path = "index.html"
+    settings = await _fs_settings(tmp_path)
+    assert await search.compute_search_content(asset, settings) is None
+
+    _write(
+        tmp_path, asset, 1, {"index.html": "<head><title>T</title><body><h1>Report</h1><p>words"}
+    )
+    assert await search.compute_search_content(asset, settings) == "# Report\n\nwords"
+
+    _write(tmp_path, asset, 1, {"index.html": "<body><script>only()</script></body>"})
+    assert await search.compute_search_content(asset, settings) is None
+
+
+@pytest.mark.asyncio
+async def test_compute_skips_micro_application(tmp_path: Path, session, owner):
+    asset = await _mk_asset(session, owner=owner, kind="micro_application")
+    # A Markdown file in the package would be text for any other kind.
+    _write(tmp_path, asset, 1, {"README.md": "# App\n\nwords"})
     settings = await _fs_settings(tmp_path)
     assert await search.compute_search_content(asset, settings) is None
 

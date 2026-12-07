@@ -33,7 +33,13 @@ from app.html_bundle import (
 from app.models import Asset, AssetVersion, Project, ShareLink
 from app.routes.assets._create_metadata import CreateMetadataForm
 from app.routes.assets._helpers import UploadShareMode
-from app.services import asset_lifecycle, asset_security, read_size, relation_extraction
+from app.services import (
+    asset_lifecycle,
+    asset_security,
+    bundle_text,
+    read_size,
+    relation_extraction,
+)
 from app.services.notifications import events as notification_events
 from app.services.sharing import build_share_url
 from app.services.upload import ByteBudget, chunked, stage_asset_files, validate_pairs_count
@@ -320,8 +326,8 @@ async def upload_html_bundle(
             created_by=user.id,
         )
     )
-    scan_summary = await asset_security.scan_and_apply(asset, settings, session, actor=user)
-    await read_size.refresh_read_tokens(asset, settings)
+    # Scan, search text and read size, from one conversion of the entry page.
+    scan_summary = await bundle_text.refresh(asset, settings, session, actor=user)
     await relation_extraction.extract_from_content(session, asset, settings, user.id)
     # Critical bundle: skip the default share; the owner must wait for admin
     # approval before any link is created.
