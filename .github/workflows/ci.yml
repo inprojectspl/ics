@@ -29,7 +29,9 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:18.3-alpine
+        # PostgreSQL 18 with pgvector, the default image of the test scripts and
+        # the local compose files (tests/test_pg_image.py).
+        image: pgvector/pgvector:0.8.7-pg18-trixie
         env:
           POSTGRES_USER: ics
           POSTGRES_PASSWORD: ics
@@ -111,7 +113,9 @@ jobs:
     timeout-minutes: 25
     services:
       postgres:
-        image: postgres:18.3-alpine
+        # PostgreSQL 18 with pgvector, the default image of the test scripts and
+        # the local compose files (tests/test_pg_image.py).
+        image: pgvector/pgvector:0.8.7-pg18-trixie
         env:
           POSTGRES_USER: ics
           POSTGRES_PASSWORD: ics

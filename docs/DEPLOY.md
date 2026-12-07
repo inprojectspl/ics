@@ -54,6 +54,24 @@ CREATE DATABASE ics OWNER ics;
 \q
 ```
 
+### pgvector (optional, for search by meaning)
+
+Search by meaning (ADR-0036) keeps its vectors in the
+[pgvector](https://github.com/pgvector/pgvector) extension, version 0.8 or
+newer. ICS starts and works without it; the extension is needed only where
+that search is switched on. Creating it takes a superuser, so the `ics` role
+cannot do it and no migration does. As root on the host, with the package from
+the PostgreSQL APT repository:
+
+```bash
+sudo apt install postgresql-18-pgvector
+sudo -u postgres psql -d ics -c 'CREATE EXTENSION IF NOT EXISTS vector'
+```
+
+Order: the host first, then the deployment that switches the feature on. The
+`ics` role then creates its own tables and indexes with the vector types;
+`backend/tests/test_pg_image.py` covers exactly this split of roles.
+
 ### Accept connections from the Docker bridge
 
 The backend reaches the host through `host.docker.internal`.
