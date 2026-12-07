@@ -326,7 +326,7 @@ async def upload_html_bundle(
             created_by=user.id,
         )
     )
-    # Scan, search text and read size, from one conversion of the entry page.
+    # Scan, search text and read size, from one conversion of the bundle's pages.
     scan_summary = await bundle_text.refresh(asset, settings, session, actor=user)
     await relation_extraction.extract_from_content(session, asset, settings, user.id)
     # Critical bundle: skip the default share; the owner must wait for admin

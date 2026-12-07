@@ -160,7 +160,7 @@ async def create_html_bundle_json(
                 created_by=user.id,
             )
         )
-        # Scan, search text and read size, from one conversion of the entry page.
+        # Scan, search text and read size, from one conversion of the bundle's pages.
         await bundle_text.refresh(asset, settings, session, actor=user)
         await relation_extraction.extract_from_content(session, asset, settings, user.id)
         # A critical bundle gets no link until an admin approves it (as in multipart).

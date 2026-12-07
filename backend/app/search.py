@@ -1,7 +1,7 @@
 """Markdown text for `Asset.search_content`, recomputed on every content write.
 
 Document conversion and OCR fill the field themselves, and an HTML bundle
-gets its converted entry page from `services.bundle_text`; ranking is in
+gets the text of its pages from `services.bundle_text`; ranking is in
 `services.document_search`. No incremental index: rereading on write is cheap
 next to the upload.
 """
@@ -18,17 +18,17 @@ async def compute_search_content(
     asset: Asset, settings: Settings, *, sources: MarkdownSources | None = None
 ) -> str | None:
     """Every .md file of the current version concatenated, or an html_bundle's
-    entry page as Markdown; None when there is no text. `sources` saves a
-    reread when the caller has the Markdown files."""
+    pages and text files as Markdown; None when there is no text. `sources`
+    saves a reread when the caller has the Markdown files."""
     # An app's content is data: found by title, summary and tags, which the
     # index covers on its own.
     if asset.kind == "micro_application":
         return None
     if asset.kind == "html_bundle":
-        # The entry page as Markdown (ADR-0036); empty text is no text. A
-        # write goes through `bundle_text.refresh`, which converts once for
-        # the scan, this field and the read size.
-        return await bundle_text.entry_markdown(asset, settings) or None
+        # The pages and text files as Markdown (ADR-0036); empty text is no
+        # text. A write goes through `bundle_text.refresh`, which converts
+        # once for the scan, this field and the read size.
+        return (await bundle_text.collect(asset, settings)).text
     if sources is None:
         sources = await read_markdown_files(asset, settings)
     # Listing order keeps the blob deterministic.

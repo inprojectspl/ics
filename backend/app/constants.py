@@ -130,6 +130,8 @@ AuditAction = Literal[
     "asset_metadata_updated",
     "asset_reviewed",
     "asset_ocr_requested",
+    "asset_semantic_index_disabled",
+    "asset_semantic_index_enabled",
     "vault_file_added",
     "vault_file_deleted",
     "vault_file_moved",
@@ -138,6 +140,7 @@ AuditAction = Literal[
     "security_bypass_revoked",
     "cdn_allowlist_added",
     "cdn_allowlist_removed",
+    "bundle_rescanned",
     # user management (admin actions)
     "user_role_changed",
     "user_quota_changed",

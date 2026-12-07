@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -56,27 +57,55 @@ const EXIT_MS = 180;
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
+  // Timers and animation frames that have not fired yet. They go when the
+  // provider does: one that fires afterwards would set the state of a provider
+  // that is gone, and in a unit test, with the environment already torn down,
+  // it fails the whole run with an unhandled `window is not defined`.
+  const pending = useRef({ timers: new Set<number>(), frames: new Set<number>() });
 
-  const dismiss = useCallback((id: number) => {
-    setItems((prev) => prev.map((t) => (t.id === id ? { ...t, stage: "exit" } : t)));
-    window.setTimeout(() => {
-      setItems((prev) => prev.filter((t) => t.id !== id));
-    }, EXIT_MS);
+  useEffect(() => {
+    const { timers, frames } = pending.current;
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      frames.forEach((id) => cancelAnimationFrame(id));
+      timers.clear();
+      frames.clear();
+    };
   }, []);
+
+  const later = useCallback((run: () => void, ms: number) => {
+    const { timers } = pending.current;
+    const id = window.setTimeout(() => {
+      timers.delete(id);
+      run();
+    }, ms);
+    timers.add(id);
+  }, []);
+
+  const dismiss = useCallback(
+    (id: number) => {
+      setItems((prev) => prev.map((t) => (t.id === id ? { ...t, stage: "exit" } : t)));
+      later(() => setItems((prev) => prev.filter((t) => t.id !== id)), EXIT_MS);
+    },
+    [later],
+  );
 
   const toast = useCallback<ToastContextValue["toast"]>(
     (message, kind = "info", action) => {
       const id = ++idRef.current;
       setItems((prev) => [...prev, { id, kind, message, action, stage: "enter" }]);
       // Next frame: flip stage to "shown" so the CSS transition kicks in.
-      requestAnimationFrame(() => {
+      const { frames } = pending.current;
+      const frame = requestAnimationFrame(() => {
+        frames.delete(frame);
         setItems((prev) =>
           prev.map((t) => (t.id === id ? { ...t, stage: "shown" } : t)),
         );
       });
-      window.setTimeout(() => dismiss(id), action ? ACTION_TTL_MS : TTL_MS);
+      frames.add(frame);
+      later(() => dismiss(id), action ? ACTION_TTL_MS : TTL_MS);
     },
-    [dismiss],
+    [dismiss, later],
   );
 
   return (

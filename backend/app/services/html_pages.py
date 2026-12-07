@@ -12,6 +12,8 @@ of pages ends in refusals instead of an exhausted server.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal, NamedTuple
 
 import orjson
@@ -55,10 +57,12 @@ def _semaphore(size: int) -> asyncio.Semaphore:
     return _places[2]
 
 
-async def convert(page: bytes, settings: Settings, *, timeout: float) -> PageText:
-    """A page (UTF-8 bytes) converted in a child process.
-    `timeout` limits the conversion itself; the wait for a free place has its
-    own limit and never uses it up. Raises `NotConverted`."""
+@asynccontextmanager
+async def place(settings: Settings) -> AsyncIterator[None]:
+    """One of the few places a conversion child may run in, whether it
+    converts a page or a whole bundle (`bundle_text`). Waits up to
+    `html_convert_queue_seconds` for a free one and raises
+    `NotConverted("busy")` when there is none."""
     places = _semaphore(max(1, settings.html_convert_max_parallel))
     try:
         async with asyncio.timeout(settings.html_convert_queue_seconds):
@@ -66,11 +70,20 @@ async def convert(page: bytes, settings: Settings, *, timeout: float) -> PageTex
     except TimeoutError:
         raise NotConverted("busy") from None
     try:
-        out = await run_child(_MODULE, [str(settings.html_convert_memory_bytes)], page, timeout)
-    except TimeoutError:
-        raise NotConverted("timeout") from None
+        yield
     finally:
         places.release()
+
+
+async def convert(page: bytes, settings: Settings, *, timeout: float) -> PageText:
+    """A page (UTF-8 bytes) converted in a child process.
+    `timeout` limits the conversion itself; the wait for a free place has its
+    own limit and never uses it up. Raises `NotConverted`."""
+    async with place(settings):
+        try:
+            out = await run_child(_MODULE, [str(settings.html_convert_memory_bytes)], page, timeout)
+        except TimeoutError:
+            raise NotConverted("timeout") from None
     if out is None:
         raise NotConverted("failed")
     data = orjson.loads(out)

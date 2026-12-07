@@ -21,7 +21,9 @@ from app.errors import ApiError
 from app.i18n import Locale, resolve_locale
 from app.i18n.request import AcceptLanguage
 from app.models import Asset, AuditLog, CdnAllowlist, User
+from app.redis_client import get_redis
 from app.services.audit_labels import RefInfo, payload_refs, resolve_refs
+from app.services.search_index import job
 from app.util import now as utc_now
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -41,6 +43,18 @@ def _ref_fields(refs: dict[str, RefInfo], prefix: str, value: str | None) -> dic
         f"{prefix}_label": info.label if info else None,
         f"{prefix}_href": info.href if info else None,
     }
+
+
+@router.get("/semantic-index")
+async def semantic_index_overview(
+    _admin: AdminUser,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict:
+    """Where the semantic index stands (ADR-0036): documents per state, how many
+    are due, why the failed ones failed, whether the job is paused and whether
+    the vector table fits the configuration. Counts and codes only."""
+    return await job.overview(session, settings, get_redis())
 
 
 @router.get("/audit")

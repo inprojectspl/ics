@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Sequence
 
 from app.collections_io import MarkdownSources, read_markdown_files
 from app.config import Settings
@@ -23,6 +24,8 @@ RULE = "prompt_injection_suspect"
 RULE_HIDDEN = "prompt_injection_hidden"
 # One document full of hits needs no more than a sample in the report.
 MAX_FINDINGS_PER_FILE = 10
+# A bundle of hundreds of pages needs no more than a sample either.
+MAX_FINDINGS_PER_BUNDLE = 50
 _PHRASE_CHARS = 80
 
 _EARLIER_EN = r"(?:previous|prior|preceding|earlier|above|former)"
@@ -89,24 +92,41 @@ def scan_text(path: str, text: str, *, with_lines: bool = True, rule: str = RULE
     ]
 
 
-async def scan_converted_text(path: str, text: str, *, rule: str = RULE) -> list[Finding]:
-    """`scan_text` off the event loop, for text converted from another
-    format (a document, a bundle's entry page). Without line numbers: they
-    would be lines of the conversion, not of the file."""
+def _plain(text: str) -> str:
     # Markdown escapes of the conversion would split markers such as
     # `<|im_start|>`.
-    plain = text.replace("\\_", "_").replace("\\*", "*")
-    return await asyncio.to_thread(scan_text, path, plain, with_lines=False, rule=rule)
+    return text.replace("\\_", "_").replace("\\*", "*")
 
 
-async def scan_page_text(path: str, visible: str | None, hidden: str | None) -> list[Finding]:
-    """Warnings for the entry page of a bundle: the converted text a reader
-    sees under `RULE`, the text the page hides from its readers under
-    `RULE_HIDDEN`."""
-    findings = await scan_converted_text(path, visible) if visible else []
-    if hidden:
-        findings += await scan_converted_text(path, hidden, rule=RULE_HIDDEN)
-    return findings
+async def scan_converted_text(path: str, text: str, *, rule: str = RULE) -> list[Finding]:
+    """`scan_text` off the event loop, for text converted from another
+    format (a document, a bundle's page). Without line numbers: they would
+    be lines of the conversion, not of the file."""
+    return await asyncio.to_thread(scan_text, path, _plain(text), with_lines=False, rule=rule)
+
+
+async def scan_converted_texts(
+    visible: Sequence[tuple[str, str]], hidden: Sequence[tuple[str, str]] = ()
+) -> list[Finding]:
+    """The pages of a bundle in one worker thread, as hundreds of pages are
+    not hundreds of thread hops: the `(path, text)` a reader sees under `RULE`,
+    and the `(path, text)` the pages hide from their readers under
+    `RULE_HIDDEN` (an agent that reads the source gets it, though no reader and
+    no search sees it). Each rule has a sample of its own, so a page full of
+    visible hits cannot hide a hidden one."""
+
+    def scan_all() -> list[Finding]:
+        found: list[Finding] = []
+        for rule, items in ((RULE, visible), (RULE_HIDDEN, hidden)):
+            sample: list[Finding] = []
+            for path, text in items:
+                sample.extend(scan_text(path, _plain(text), with_lines=False, rule=rule))
+                if len(sample) >= MAX_FINDINGS_PER_BUNDLE:
+                    break
+            found.extend(sample[:MAX_FINDINGS_PER_BUNDLE])
+        return found
+
+    return await asyncio.to_thread(scan_all)
 
 
 def is_markdown_kind(kind: str) -> bool:

@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.html_markdown import html_to_markdown
 from app.models import Asset
 from app.outline_parser import parse_md_outline, with_end_lines
+from app.services import bundle_text
 from app.services.search_index import chunker
 from app.services.search_index.chunker import Card, Source, build_chunks
 from app.services.search_index.sources import document_chunks
@@ -330,6 +331,41 @@ async def test_bundle_chunks_open_in_the_markdown_of_the_entry_page(
 
     await _assert_located(client, asset, chunks)
     assert {(c.locator.path, c.locator.format) for c in chunks[1:]} == {("index.html", "markdown")}
+
+
+@pytest.mark.asyncio
+async def test_bundle_chunks_of_every_page_and_text_file_open_in_their_own_file(
+    client, session, fs_storage, monkeypatch
+):
+    """The stored text has no file boundaries, so the sources are the files
+    themselves: a chunk of a sub-page or a note opens in that file."""
+
+    def page(title: str) -> bytes:
+        sections = "".join(
+            f"<h2>Part {k}</h2>"
+            + "".join(f"<p>{_words(f'{title}p{k}q{j}w', 8)}</p>" for j in range(4))
+            for k in range(3)
+        )
+        html = f"<html><head><title>T</title></head><body><h1>{title}</h1>{sections}</body></html>"
+        return html.encode()
+
+    notes = "# Notes\n\n" + "\n\n".join(_words(f"notes{k}w", 12) for k in range(8)) + "\n"
+    _, asset = await mk_html_bundle(
+        client,
+        session,
+        {"index.html": page("Home"), "docs/guide.html": page("Guide"), "notes.md": notes.encode()},
+    )
+    await bundle_text.refresh(asset, get_settings(), session, actor=None)
+    await session.commit()
+
+    chunks = await _chunks(session, asset, monkeypatch)
+
+    await _assert_located(client, asset, chunks)
+    assert {(c.locator.path, c.locator.format) for c in chunks[1:]} == {
+        ("index.html", "markdown"),
+        ("docs/guide.html", "markdown"),
+        ("notes.md", None),
+    }
 
 
 @pytest.mark.asyncio

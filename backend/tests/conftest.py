@@ -48,11 +48,13 @@ os.environ["ICS_REDIS_URL"] = _base_redis_url.rsplit("/", 1)[0] + f"/{_redis_num
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.db import Base  # noqa: E402
@@ -559,3 +561,42 @@ async def mk_html_bundle(
         await put_blob(asset, rel, content)
     await login_as(client, user)
     return user, asset
+
+
+@pytest_asyncio.fixture
+async def pgvector(session: AsyncSession) -> AsyncIterator[None]:
+    """The `vector` extension in this worker's database, made the way a
+    database administrator would (the test role is a superuser) and dropped
+    afterwards with the vector table: other tests see a database without
+    pgvector, like a production database that never got it."""
+    engine = create_async_engine(
+        get_settings().database_url, poolclass=NullPool, isolation_level="AUTOCOMMIT"
+    )
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        yield
+    finally:
+        # An open transaction of the test would hold the drop back.
+        await session.rollback()
+        async with engine.connect() as conn:
+            # The extension takes only the vector column with it, not the table.
+            await conn.execute(text("DROP TABLE IF EXISTS chunk_embeddings"))
+            await conn.execute(text("DROP EXTENSION IF EXISTS vector CASCADE"))
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def vector_store(pgvector: None) -> None:
+    """The vector table of the semantic index with the configured dimension,
+    made by the same function as the command; it goes with the extension."""
+    from app.services.search_index import vectors
+
+    engine = create_async_engine(
+        get_settings().database_url, poolclass=NullPool, isolation_level="AUTOCOMMIT"
+    )
+    try:
+        async with engine.connect() as conn:
+            await vectors.ensure_vector_table(conn, get_settings().semantic_dimensions)
+    finally:
+        await engine.dispose()

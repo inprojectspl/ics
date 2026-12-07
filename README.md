@@ -322,6 +322,7 @@ each one; copy it to `.env` for a production-style run.
 | `ICS_VAPID_*`, `ICS_NOTIFICATIONS_*` | Web Push keys, notification batching, digest hour and time zone, see [ADR-0023](./docs/decisions/0023-notifications.md). |
 | `ICS_SECURITY_POLICY`, `ICS_TRUSTED_CDN_HOSTS` | HTML bundle scan policy (`permissive` or `strict`) and the base list of trusted script hosts. |
 | `ICS_MAX_ASSET_BYTES`, `ICS_MAX_FILES_PER_BUNDLE` | Size limits. Per-user storage quotas are set by an admin in the UI. |
+| `ICS_HTML_BUNDLE_TEXT_MAX_CHARS` | Length cap of the search text of an HTML bundle (all its pages and `.md`/`.txt` files, repeated blocks once). Default 1,000,000 characters. |
 | `ICS_LOCKOUT_THRESHOLD`, `ICS_LOCKOUT_MINUTES` | Account lockout after failed sign-ins. |
 | `ICS_SYNC_IMAGE` | Container image of the `ics-sync` CLI shown in the GitLab CI snippet of a binding. |
 | `ICS_EDGE_NETWORK` | External Docker network shared with the reverse proxy (default `edge`). |

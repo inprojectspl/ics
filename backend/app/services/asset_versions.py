@@ -241,7 +241,7 @@ async def commit_new_version(
             )
         else:
             if asset.kind == "html_bundle":
-                # Scan, search text and read size, from one conversion of the entry page.
+                # Scan, search text and read size, from one conversion of the bundle's pages.
                 security = await bundle_text.refresh(asset, settings, session, actor=user)
             else:
                 # Markdown is read once for the prompt-injection scan and the search blob.
