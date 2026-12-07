@@ -4,16 +4,21 @@ such as the timestamps of a meeting transcript are pure token noise)."""
 
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from fastapi import status
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from app.collections_io import is_markdown_path
+from app.config import Settings
 from app.errors import ApiError
-from app.html_markdown import html_to_markdown
+from app.services import html_pages
+
+# The conversion of a text file to what the agent reads, off the event loop.
+Converter = Callable[[str, Settings], Awaitable[str]]
 
 # A code span is matched only to be kept: `<!--` inside one is text.
 _COMMENT_OR_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--.*?-->", re.DOTALL)
@@ -51,12 +56,22 @@ def strip_comments(text: str) -> str:
     return "\n".join(lines)
 
 
-def markdown_converter(path: str) -> Callable[[str], str]:
+async def _page_to_markdown(text: str, settings: Settings) -> str:
+    # A page is untrusted and its parser is pure Python: a child process under
+    # a time and a memory limit, and a code instead of a held thread past them.
+    return await html_pages.read_markdown(text, settings)
+
+
+async def _drop_comments(text: str, settings: Settings) -> str:
+    return await asyncio.to_thread(strip_comments, text)
+
+
+def markdown_converter(path: str) -> Converter:
     """The conversion `format=markdown` applies to the file at `path`."""
     if path.lower().endswith((".html", ".htm")):
-        return html_to_markdown
+        return _page_to_markdown
     if is_markdown_path(path):
-        return strip_comments
+        return _drop_comments
     raise ApiError(
         status.HTTP_400_BAD_REQUEST,
         "format_unsupported",

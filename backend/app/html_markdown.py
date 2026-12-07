@@ -179,9 +179,10 @@ def _leaves_the_tree(tag: Tag) -> bool:
     return _is_dropped(tag) or _is_embedded_image(tag)
 
 
-def _rebuild(parent: Tag) -> None:
+def _rebuild(parent: Tag, hidden: list[str] | None) -> None:
     """Take the dropped children of `parent` out and put the alt text of an
-    embedded image in its place, in one pass over the children.
+    embedded image in its place, in one pass over the children. The text of a
+    hidden child is added to `hidden` when the caller wants it.
 
     bs4 finds a node by scanning its parent from the first child, so taking
     k children out of n one by one costs k times n. Taken from the front,
@@ -197,22 +198,39 @@ def _rebuild(parent: Tag) -> None:
             if isinstance(alt, str) and alt.strip():
                 # Spaced, so the words do not fuse with the text around them.
                 parent.append(f" {alt.strip()} ")
+        elif hidden is not None and child.name not in _NOISE_TAGS:
+            # Dropped but not noise: words of the page that no reader sees.
+            # The strings of scripts and styles inside are not text.
+            text = child.get_text(" ", strip=True)
+            if text:
+                hidden.append(text)
         child.decompose()
 
 
-def _drop(soup: BeautifulSoup) -> None:
+def _drop(soup: BeautifulSoup, hidden: list[str] | None = None) -> None:
     """Remove what the reader of the page does not see, and file data. A
     `data:` URI is the file itself, megabytes of base64 for an image: such
     an image keeps its alt text and such a link its text, never the bytes."""
     for tag in soup.find_all(_leaves_the_tree):
         # A parent is rebuilt once, for all its children that leave; an
-        # element removed with one of them took its descendants along.
+        # element removed with one of them took its descendants along, so
+        # the text of a hidden element inside a hidden one is read once.
         if not tag.decomposed and tag.parent is not None:
-            _rebuild(tag.parent)
+            _rebuild(tag.parent, hidden)
     for tag in soup.find_all(_URL_TAGS):
         for attr in _URL_ATTRS:
             if _is_data_uri(tag.get(attr)):
                 del tag[attr]
+
+
+def _convert(html: str, infer_table_header: bool, hidden: list[str] | None) -> str:
+    soup = _Soup(html, "html.parser")
+    _drop(soup, hidden)
+    md = _Converter(
+        heading_style="ATX", bullets="-", table_infer_header=infer_table_header
+    ).convert_soup(soup)
+    # No NUL: PostgreSQL text cannot hold one, and it is no text to read.
+    return _BLANK_RUNS.sub("\n\n", md.replace("\x00", "")).strip()
 
 
 def html_to_markdown(html: str, *, infer_table_header: bool = False) -> str:
@@ -221,10 +239,14 @@ def html_to_markdown(html: str, *, infer_table_header: bool = False) -> str:
     `infer_table_header` promotes the first row of a `<th>`-less table
     (converted Word/ODF) instead of emitting an empty header.
     """
-    soup = _Soup(html, "html.parser")
-    _drop(soup)
-    md = _Converter(
-        heading_style="ATX", bullets="-", table_infer_header=infer_table_header
-    ).convert_soup(soup)
-    # No NUL: PostgreSQL text cannot hold one, and it is no text to read.
-    return _BLANK_RUNS.sub("\n\n", md.replace("\x00", "")).strip()
+    return _convert(html, infer_table_header, None)
+
+
+def convert_page(html: str) -> tuple[str, str]:
+    """The Markdown of a page, as `html_to_markdown` makes it, and the text of
+    the elements it hides from its readers, one element per line. Hidden text
+    is no part of what agents read or search finds, but an agent that reads
+    the page source gets it, so a scan wants to see it."""
+    hidden: list[str] = []
+    markdown = _convert(html, False, hidden)
+    return markdown, "\n".join(hidden).replace("\x00", "")

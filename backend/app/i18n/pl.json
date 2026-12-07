@@ -167,6 +167,7 @@
   "scan.pdf_javascript": "PDF zawiera JavaScript. Podgląd w ICS go nie uruchamia, ale programy do PDF na komputerze mogą.",
   "scan.pdf_launch_action": "PDF zawiera akcję uruchamiającą program na komputerze czytelnika.",
   "scan.pdf_xfa_form": "PDF zawiera formularz XFA; podgląd pokazuje tylko statyczne strony.",
+  "scan.prompt_injection_hidden": "Tekst ukryty przed czytelnikami strony wygląda na polecenie dla agenta AI: \"{phrase}\". Agent czytający źródło strony go dostanie. Sprawdź go, zanim przekażesz dokument agentowi.",
   "scan.prompt_injection_suspect": "Tekst wygląda na polecenie dla agenta AI: \"{phrase}\". Sprawdź go, zanim przekażesz dokument agentowi.",
   "scan.svg_script": "<script> wewnątrz <svg>: wykonywany w kontekście dokumentu nadrzędnego, omija heurystyki działające per plik.",
   "scan.timer_string_arg": "setTimeout/setInterval ze stringiem: niejawny eval.",

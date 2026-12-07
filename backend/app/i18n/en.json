@@ -167,6 +167,7 @@
   "scan.pdf_javascript": "The PDF contains JavaScript. The ICS viewer does not run it, but desktop readers may.",
   "scan.pdf_launch_action": "The PDF contains a launch action that can start a program on the reader's computer.",
   "scan.pdf_xfa_form": "The PDF contains an XFA form; the viewer shows the static pages only.",
+  "scan.prompt_injection_hidden": "Text that the page hides from its readers reads like an instruction to an AI agent: \"{phrase}\". An agent that reads the page source gets it. Check it before handing the document to an agent.",
   "scan.prompt_injection_suspect": "Text that reads like an instruction to an AI agent: \"{phrase}\". Check it before handing the document to an agent.",
   "scan.svg_script": "<script> inside <svg>: runs in the parent document's context and bypasses per-file heuristics.",
   "scan.timer_string_arg": "setTimeout/setInterval with a string: implicit eval.",

@@ -866,6 +866,8 @@
   "error.manage_permission_required": "You may not manage permissions of this application.",
   "error.mapping_duplicate": "Each collection can be linked once.",
   "error.mappings_invalid": "Link between 1 and 20 collections.",
+  "error.markdown_conversion_busy": "Too many pages are being converted right now. Try again in a moment.",
+  "error.markdown_conversion_limit": "This page is too large or too complex to read as Markdown. Read the file without converting it.",
   "error.markdown_only": "Only available for Markdown files.",
   "error.md_file_required": "Only .md files are allowed.",
   "error.md_files_required": "The folder has no .md files.",
