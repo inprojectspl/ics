@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     dev_stub_sso: bool = False
     allow_self_register: bool = False
     debug: bool = False
+    # Level of the structured logs: debug, info, warning, error or critical.
+    log_level: str = "info"
 
     # Bootstrap admin: if both are set, startup creates or syncs this admin account.
     bootstrap_admin_email: str = ""
@@ -143,11 +145,19 @@ class Settings(BaseSettings):
     office_convert_max_chars: int = 5_000_000
     office_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
 
-    # HTML bundles (ADR-0036): the entry page becomes Markdown for search and
-    # for the read size, in a child process killed after the timeout. A page
-    # past either limit is stored without text.
+    # HTML pages (ADR-0036): the entry page of a bundle becomes Markdown for
+    # search and for the read size, and `format=markdown` reads a page as
+    # Markdown. Each conversion runs in a child process killed after its
+    # timeout: `html_convert_timeout_seconds` for a write (a page past either
+    # limit is stored without text), `html_read_timeout_seconds` for a read
+    # (the read then fails). At most `html_convert_max_parallel` run at once
+    # per API process, so a burst of pages cannot take all the memory; the
+    # others wait up to `html_convert_queue_seconds` for a free place.
     html_convert_timeout_seconds: float = 60.0
+    html_read_timeout_seconds: float = 20.0
     html_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
+    html_convert_max_parallel: int = 2
+    html_convert_queue_seconds: float = 20.0
 
     # S3-compatible storage, used when `storage_url` is `s3://<bucket>`. Credentials
     # stay out of the URL, which leaks into logs and traces (examples in .env.example).

@@ -75,7 +75,14 @@ Until each step below ships, the code follows ADR-0026.
   `commit_new_version`, from the conversion `read_size` already does.
 - Converting uploaded HTML follows the rule for untrusted files: a child
   process with a time and a memory limit (`app/child_process.py`), not a
-  thread inside the row lock.
+  thread inside the row lock. So does a `format=markdown` read of a page
+  (`services/html_pages.py`), with a shorter time limit: a page past a limit,
+  or nested too deep, fails the read with `markdown_conversion_limit` instead
+  of holding a thread of the API. At most `html_convert_max_parallel` pages
+  convert at once per API process, writes and reads alike, because every
+  child may take up to its memory limit. A conversion that finds no free
+  place in time gives up: a write stores no text, a read answers
+  `markdown_conversion_busy`.
 - The text holds no embedded image data and no hidden elements: today's
   conversion keeps an `<img>` with a `data:` URI as megabytes of base64. A
   block repeated on many pages (navigation, a footer) is kept once. File
@@ -94,6 +101,12 @@ Until each step below ships, the code follows ADR-0026.
 - The converted text passes the advisory prompt-injection rule
   (`prompt_injection_suspect`, a warning that never blocks) that Markdown and
   document text already pass, since agents find and read it the same way.
+  Text that the page hides from its readers (a `hidden` element,
+  `display:none`, `visibility:hidden`) is no part of the converted text, but
+  an agent that reads the page source gets it. It passes the same phrases
+  under its own rule (`prompt_injection_hidden`), also a warning that never
+  blocks, and stays out of the search text, the read size and the Markdown
+  an agent reads.
 - Existing bundles get their text from a one-off backfill that runs in
   batches and keeps `updated_at`, which would otherwise reorder lists and
   change "modified since" feeds.

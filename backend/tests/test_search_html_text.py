@@ -19,7 +19,7 @@ from app import html_extract, search
 from app.bundle_scan.prompt_injection import RULE
 from app.config import get_settings
 from app.models import Asset
-from app.services import bundle_text, read_size
+from app.services import bundle_text, html_pages, read_size
 from app.slug import generate_slug
 from app.token_estimate import tokens_for_text
 from tests.conftest import login_as, mk_asset, mk_user, put_blob
@@ -158,13 +158,13 @@ async def test_page_is_converted_in_a_child_process_with_limits(monkeypatch):
     converts it under the configured limits while the event loop keeps
     turning."""
     calls = []
-    run_child = bundle_text.run_child
+    run_child = html_pages.run_child
 
     async def spy(module, args, data, timeout):
         calls.append((module, args, timeout))
         return await run_child(module, args, data, timeout)
 
-    monkeypatch.setattr(bundle_text, "run_child", spy)
+    monkeypatch.setattr(html_pages, "run_child", spy)
     ticks = 0
 
     async def tick() -> None:
@@ -202,12 +202,12 @@ async def test_page_the_child_cannot_convert_gives_no_text(page):
     assert await bundle_text.page_markdown(page, get_settings()) is None
 
 
-def test_child_entry_point_reads_stdin_and_writes_the_markdown_as_json(monkeypatch, capsys):
+def test_child_entry_point_reads_stdin_and_writes_the_page_text_as_json(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": io.BytesIO(b"<h1>Hi</h1>")})())
     # The limit is for the child; this process keeps its own.
     monkeypatch.setattr(sys, "setrecursionlimit", lambda _limit: None)
     assert html_extract.main([str(4 * 1024**3)]) == 0
-    assert json.loads(capsys.readouterr().out) == "# Hi"
+    assert json.loads(capsys.readouterr().out) == {"markdown": "# Hi", "hidden": ""}
 
 
 @pytest.mark.asyncio

@@ -35,23 +35,25 @@ async def scan_and_apply(
     actor: User | None = None,
     markdown_sources: MarkdownSources | None = None,
     page_text: str | None = None,
+    hidden_text: str | None = None,
 ) -> dict | None:
     """Scan the asset and store the result in `asset.security_*`; returns a
     summary, or None when the kind needs no scan. Documents are scanned by
     their conversion child process at write time, so this only stores those
     findings. Markdown gets only the advisory prompt-injection rule; so does
-    `page_text`, a bundle's entry page as Markdown, next to the bundle scan."""
+    `page_text`, a bundle's entry page as Markdown, next to the bundle scan,
+    and `hidden_text`, the text that page hides from its readers."""
     summary: dict | None
     if documents.is_document(asset.kind):
         summary = await documents.apply_scan(asset, settings)
     elif asset.kind == "html_bundle":
         trusted = await cdn_allowlist.trusted_hosts(session, settings)
         # The page text reaches agents and the index as Markdown does
-        # (ADR-0036): the same advisory rule, a warning that never blocks.
-        advisory = (
-            await prompt_injection.scan_converted_text(asset.entry_path or "", page_text)
-            if page_text
-            else []
+        # (ADR-0036): the same advisory rule, a warning that never blocks. So
+        # does the text the page hides, under its own rule: an agent that
+        # reads the source gets it, though no reader and no search sees it.
+        advisory = await prompt_injection.scan_page_text(
+            asset.entry_path or "", page_text, hidden_text
         )
         summary = await apply_scan_if_html(
             asset, settings, trusted_hosts=trusted, text_findings=advisory

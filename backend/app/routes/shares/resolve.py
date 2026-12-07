@@ -175,7 +175,7 @@ async def share_resolve(
                 f"file does not exist in the collection: {rel}",
             ) from None
         if convert is not None:
-            raw = await asyncio.to_thread(convert, raw)
+            raw = await convert(raw, settings)
         # Same paging as `file-mcp`: over the limit without `lines` is a 400.
         content, total_lines, returned_range = slice_lines(raw, body.lines)
     if direct_role is None:

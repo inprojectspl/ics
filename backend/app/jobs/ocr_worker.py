@@ -34,6 +34,9 @@ class OcrWorkerSettings:
     async def on_startup(ctx):
         import structlog
 
+        from app.log_config import configure_logging
+
+        configure_logging(get_settings())
         structlog.get_logger("arq").info("ocr_worker.started")
 
     @staticmethod

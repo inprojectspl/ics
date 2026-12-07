@@ -914,6 +914,8 @@
   "error.manage_permission_required": "Nie możesz zarządzać uprawnieniami tej aplikacji.",
   "error.mapping_duplicate": "Każdą kolekcję można połączyć tylko raz.",
   "error.mappings_invalid": "Połącz od 1 do 20 kolekcji.",
+  "error.markdown_conversion_busy": "Zbyt wiele stron jest teraz konwertowanych. Spróbuj ponownie za chwilę.",
+  "error.markdown_conversion_limit": "Ta strona jest zbyt duża lub zbyt złożona, by odczytać ją jako Markdown. Odczytaj plik bez konwersji.",
   "error.markdown_only": "Operacja dostępna tylko dla plików Markdown.",
   "error.md_file_required": "Dozwolone są tylko pliki .md.",
   "error.md_files_required": "Katalog nie zawiera plików .md.",

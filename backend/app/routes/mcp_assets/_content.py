@@ -6,7 +6,6 @@ that read), so the preview cannot drift from what the agent actually gets.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -122,6 +121,6 @@ async def load_agent_text(
 
     if convert is None:
         return AgentText(text)
-    # Both parsers are pure Python and a file can be megabytes,
-    # so the conversion runs off the event loop.
-    return AgentText(await asyncio.to_thread(convert, text), extra={"format": "markdown"})
+    # Both parsers are pure Python and a file can be megabytes: the converter
+    # keeps them off the event loop, a page even out of this process.
+    return AgentText(await convert(text, settings), extra={"format": "markdown"})

@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { api, type AssetSummary } from "../api";
 import { qk } from "./queries";
-import { useDocumentSearch } from "./useDocumentSearch";
+import { canSearchDocuments, useDocumentSearch } from "./useDocumentSearch";
 
 const hit = (slug: string) => ({ slug, title: slug } as AssetSummary);
 const deferred = () => {
@@ -61,4 +61,27 @@ it("keeps a network error distinct from a successful empty result", async () => 
   await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
   expect(result.current.data).toBeUndefined();
   expect(result.current.isSearching).toBe(false);
+});
+
+
+// The same cases as `test_browser_and_backend_agree_on_what_is_a_query` in
+// backend/tests/test_search_query_language.py.
+it.each([
+  ["", false],
+  ["  ", false],
+  ["a", false],
+  ["a b", false],
+  ["%", false],
+  ["7", true],
+  ["a 7", true],
+  ["um", true],
+  ["ab", true],
+  ["a.b", true],
+  ["ICS", true],
+  ['"a b"', true],
+  ['"a"', true],
+  ['""', false],
+  ["źr", true],
+])("searches %j only for a word of two characters, a digit or a quoted text: %s", (q, searchable) => {
+  expect(canSearchDocuments(q)).toBe(searchable);
 });

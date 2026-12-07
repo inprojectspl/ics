@@ -18,6 +18,9 @@ from ._rules import Finding
 from .scanner import ScanReport, _line_at, _newline_offsets, report_of
 
 RULE = "prompt_injection_suspect"
+# The same phrases in text a page hides from its readers (a `hidden` element,
+# `display:none`): no reader sees it, but an agent that reads the source gets it.
+RULE_HIDDEN = "prompt_injection_hidden"
 # One document full of hits needs no more than a sample in the report.
 MAX_FINDINGS_PER_FILE = 10
 _PHRASE_CHARS = 80
@@ -67,7 +70,7 @@ def _phrase(text: str) -> str:
     return collapsed if len(collapsed) <= _PHRASE_CHARS else collapsed[: _PHRASE_CHARS - 3] + "..."
 
 
-def scan_text(path: str, text: str, *, with_lines: bool = True) -> list[Finding]:
+def scan_text(path: str, text: str, *, with_lines: bool = True, rule: str = RULE) -> list[Finding]:
     """Warnings for phrases that read like instructions to an AI agent."""
     # finditer yields in text order, so the report needs no sort.
     hits = [(m.start(), m.group(0)) for m in _PATTERN.finditer(text)]
@@ -77,7 +80,7 @@ def scan_text(path: str, text: str, *, with_lines: bool = True) -> list[Finding]
     return [
         Finding(
             "warn",
-            RULE,
+            rule,
             path,
             _line_at(offsets, pos) if with_lines else None,
             params={"phrase": _phrase(match)},
@@ -86,14 +89,24 @@ def scan_text(path: str, text: str, *, with_lines: bool = True) -> list[Finding]
     ]
 
 
-async def scan_converted_text(path: str, text: str) -> list[Finding]:
+async def scan_converted_text(path: str, text: str, *, rule: str = RULE) -> list[Finding]:
     """`scan_text` off the event loop, for text converted from another
     format (a document, a bundle's entry page). Without line numbers: they
     would be lines of the conversion, not of the file."""
     # Markdown escapes of the conversion would split markers such as
     # `<|im_start|>`.
     plain = text.replace("\\_", "_").replace("\\*", "*")
-    return await asyncio.to_thread(scan_text, path, plain, with_lines=False)
+    return await asyncio.to_thread(scan_text, path, plain, with_lines=False, rule=rule)
+
+
+async def scan_page_text(path: str, visible: str | None, hidden: str | None) -> list[Finding]:
+    """Warnings for the entry page of a bundle: the converted text a reader
+    sees under `RULE`, the text the page hides from its readers under
+    `RULE_HIDDEN`."""
+    findings = await scan_converted_text(path, visible) if visible else []
+    if hidden:
+        findings += await scan_converted_text(path, hidden, rule=RULE_HIDDEN)
+    return findings
 
 
 def is_markdown_kind(kind: str) -> bool:

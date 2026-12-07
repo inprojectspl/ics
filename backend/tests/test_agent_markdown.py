@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import pytest
 
+from app import agent_markdown
 from app.agent_markdown import markdown_converter, strip_comments
+from app.config import get_settings
 from app.errors import ApiError
-from app.html_markdown import html_to_markdown
 
 TRANSCRIPT = """# Meeting
 
@@ -54,10 +55,19 @@ def test_text_without_comments_is_unchanged():
     assert strip_comments(text) == text
 
 
-def test_converter_by_path():
-    assert markdown_converter("notes/a.MD") is strip_comments
-    assert markdown_converter("b.markdown") is strip_comments
-    assert markdown_converter("index.htm") is html_to_markdown
+@pytest.mark.asyncio
+async def test_converter_by_path(monkeypatch):
+    settings = get_settings()
+    text = "a <!-- note --> b"
+    for path in ("notes/a.MD", "b.markdown"):
+        assert await markdown_converter(path)(text, settings) == strip_comments(text)
+
+    async def converted(page, settings):
+        return f"converted {page}"
+
+    # A page goes to the child process, whatever the case of its extension.
+    monkeypatch.setattr(agent_markdown.html_pages, "read_markdown", converted)
+    assert await markdown_converter("index.HTM")("<p>x</p>", settings) == "converted <p>x</p>"
     with pytest.raises(ApiError) as exc:
         markdown_converter("app.css")
     assert exc.value.code == "format_unsupported"

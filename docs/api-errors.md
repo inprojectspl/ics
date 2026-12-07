@@ -163,6 +163,8 @@ Codes follow the RFC 6749, RFC 7591 and RFC 8707 error names.
 | `line_range_too_wide` | 400 | Requested line range exceeds the limit. |
 | `file_too_large` | 400 | File has too many lines to return whole; use `lines=N-M`. |
 | `text_slice_too_large` | 413 | Returned text slice exceeds the byte limit. |
+| `markdown_conversion_limit` | 413 | `format=markdown` could not convert the HTML page within the conversion limits (time, memory or nesting depth). Read the file without `format=markdown`. |
+| `markdown_conversion_busy` | 503 | Too many pages are being converted to Markdown at the moment. Retry shortly. |
 | `binary_file` | 415 | File is binary. `detail` is an object: `code`, `mime`, `size_bytes`, `hint`. |
 | `binary_too_large` | 413 | Binary file is too large for base64 transfer. |
 | `upload_too_large` | 413 | Uploaded file or asset exceeds the size limit. |
