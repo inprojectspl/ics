@@ -7,9 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
 ### Added
 
 - First public release.
+- Search by meaning for agents (ADR-0036). `mode=hybrid` of `/api/assets/search-mcp` embeds the
+  question once, reads the nearest chunks of the documents the caller may see and fuses them with
+  the word search by reciprocal rank; a document the query names, and every word match of a query
+  that names an identifier or a quoted phrase, stay on top. A hit gains `passages` and the page
+  gains `semantic` (`ready`, `partial`, `off`, `error`). Any failure of the semantic channel
+  returns the word result; an account may send 60 uncached questions a minute. The default mode
+  stays `keyword`. The feature is off without `ICS_SEMANTIC_API_KEY` and makes no outbound call;
+  setup in `docs/DEPLOY.md`, step 8.
+- `index-worker`, a new service that embeds documents through any OpenAI-compatible `/embeddings`
+  endpoint on its own queue, within a token budget per minute and per day shared with questions.
+  It picks up edits, renames, restored versions, finished OCR and a new model by comparing a state
+  row per document with the live row, reuses vectors of unchanged chunks, and never fails a
+  document for good. `python -m app.cli semantic-init` creates the vector table once pgvector is
+  installed (no migration needs the extension); `semantic-status`, `GET /api/admin/semantic-index`
+  and `GET /health/semantic-index` show progress, `semantic-reindex` retries or re-embeds, and
+  `PUT /api/assets/{id}/semantic-index` leaves a document out of the index (audited).
+- Search finds an HTML bundle by the text of every page and of its `.md` and `.txt` files, the
+  entry page first, with blocks that many pages repeat kept once and the text capped at
+  `ICS_HTML_BUNDLE_TEXT_MAX_CHARS` (1,000,000 characters). Text that scripts render is not
+  indexed. `python -m app.cli bundle-backfill` gives bundles stored earlier their text, read size
+  and a fresh scan (`--dry-run` first; see `docs/DEPLOY.md`).
+- Every search request writes one `search_request` log line with its time and sizes, never the
+  query text; `structlog` is configured for the API and the workers and `ICS_LOG_LEVEL` is read.
 - Micro-applications publish pages generated in one file (ADR-0035). A page with inline `<script>`
   blocks and `on*` attributes runs as written: the broker allows each by its SHA-256 in that page's
   CSP, so injected script still does not run; `<script src>` on a trusted CDN
@@ -146,6 +171,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Search ignores a short list of Polish and English function words (`jak`, `do`, `the`, `of`, ...)
+  unless quoted, searches a two-character word exactly instead of as a prefix, and `match=any`
+  wants two of the significant words, or half of them, instead of one.
+- A page of search results costs less: long documents get their snippet from a window around the
+  first match, and the page or line of all snippets comes from one query.
+- Reading an HTML page as Markdown is cached in Redis per version, path and converter, and the
+  production image ships compiled bytecode, so a read no longer pays seconds of start-up.
+- Tests, CI and the local stacks run PostgreSQL 18 with pgvector
+  (`pgvector/pgvector:0.8.7-pg18-trixie`, `ICS_TEST_PG_IMAGE` overrides it). The image sorts text
+  by locale rules: run `REINDEX DATABASE ics` in a local development database created before, or
+  recreate its volume. Production is not affected.
+- The unused trigram index on the search text is dropped (migration 0058); the one on titles stays.
 - A micro-application handler gets 1000 ms of JavaScript CPU instead of 250 ms, and a spent budget
   answers `504 cpu_budget` instead of `504 execution_deadline`, so the panel shows which limit
   stopped the handler.
@@ -168,12 +205,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Hidden text on the pages of an HTML bundle (`hidden`, `display:none`, `visibility:hidden`) is
+  scanned for prompt injection under its own advisory rule, `prompt_injection_hidden`.
+- Every HTML bundle uploaded through `POST /api/assets/html-json` is scanned: one could be stored as
+  `clean` after a scan of an empty tree. `bundle-backfill` scans bundles stored that way.
+- A PDF or Office document held for review no longer shows its text to read-only roles in the
+  snippets of `search-mcp` or in its outline (`410 bundle_withheld`).
 - The session cookie is `__Host-ics-session` (plain-HTTP debug setups: `ics-session`). The
   prefix stops a sibling subdomain, such as an HTML bundle on the viewer host, from setting a
   session of its own for ICS (cookie tossing) and signing the visitor into another account.
   Everyone signs in again once after the upgrade.
 - KaTeX 0.18.11 and mermaid 12.2.0 replace versions with a published advisory (prototype pollution
   bypassing KaTeX trust restrictions); both share one copy of KaTeX.
+- DOMPurify 3.5.1, which mermaid brings in, replaces 3.4.17 (GHSA-qm7q-q8h9-jg8q,
+  GHSA-hrxw-jjj6-2g2j: a `SAFE_FOR_TEMPLATES` bypass through nested forms).
 - Locking an account and an admin's **Revoke all tokens** also sign out the person's AI assistants
   connected through ics-mcp: their OAuth tokens are revoked, so they no longer work again once a
   lock ends.
@@ -210,6 +255,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `format=markdown` reads of an HTML page run in a child process with a time and memory limit, a
+  few at a time: a page past a limit answers `413 markdown_conversion_limit`, a full queue
+  `503 markdown_conversion_busy`, instead of holding an API worker.
+- A page without `</head>` (or another optional end tag) no longer converts to nothing, and
+  converted HTML holds neither `data:` image bytes nor hidden elements.
 - An agent reads an HTML bundle through a share link: `POST /api/share/{token}/resolve` returned
   only the file list for an `html_bundle`, while the per-file MCP reads answer `asset_not_found` to
   a reader without a role, so an `org_sso` link let a person open the bundle in a browser but not
