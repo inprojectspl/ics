@@ -103,7 +103,10 @@ and decides, link by link, who may read them.
 #### 🔎 Find and follow
 
 - One accent-insensitive full-text search over titles, summaries, tags, Markdown, PDF and Word
-  text.
+  text, and every page of an HTML bundle.
+- Optional **search by meaning**: agents ask in their own words and get hybrid results, word
+  hits and semantic hits fused, with the passage that matched. Off by default, pgvector
+  optional, see [ADR-0036](./docs/decisions/0036-hybrid-document-search.md).
 - Version history with side-by-side diffs and one-click restore; writes can carry the expected
   version and a publication key, so a retried request never overwrites or duplicates.
 - **Notifications** in the app, by e-mail, in Google Chat and as Web Push, for the documents
@@ -218,6 +221,9 @@ flowchart LR
   api --> store[(File storage<br/>fs or S3)]
   redis --> worker[arq worker<br/>outlines, notifications]
   redis --> ocr[OCR worker<br/>scanned PDFs]
+  redis -.-> idx[Index worker<br/>search by meaning, optional]
+  idx -.-> embed([Embedding endpoint<br/>OpenAI-compatible])
+  api -.-> embed
   proxy -.->|app origins| broker[Micro-app broker<br/>optional]
   broker -.-> runners[QuickJS/WASM runners]
   broker -.-> apps[(ics_apps database)]
@@ -230,7 +236,8 @@ flowchart LR
 | [`frontend/`](./frontend) | React 19 + TypeScript + Vite SPA with Tailwind CSS 4. In production a one-shot container copies the build into the `ics_static` volume served by the proxy. |
 | `arq-worker` | Background jobs on Redis: outline rebuilds, notification delivery, OAuth cleanup, the OCR sweeper. Same image as the backend. |
 | `ocr-worker` | OCR of scanned PDF pages (pdfium and RapidOCR on CPU, or Mistral) on its own queue. Same image as the backend. |
-| PostgreSQL | Documents, relations, full-text search, audit log. |
+| `index-worker` | Optional, with `ICS_SEMANTIC_ENABLED=1`: cuts documents into chunks and stores their embeddings for search by meaning, on its own queue and token budget. Same image as the backend. |
+| PostgreSQL | Documents, relations, full-text search, audit log. With the pgvector extension, also the chunk embeddings of search by meaning. |
 | Redis | Sessions, rate limits, job queues, notification inboxes. |
 | Storage | Files of every version, on a local volume (`fs://`) or any S3-compatible service (`s3://`). |
 | [`microapp-runtime/`](./microapp-runtime) | Optional, with `compose.microapps.yaml`: the broker that serves every micro-application origin and two runner supervisors that run app handlers in QuickJS/WASM, against the `ics_apps` database. See [ADR-0027](./docs/decisions/0027-micro-applications.md). |
@@ -319,6 +326,7 @@ each one; copy it to `.env` for a production-style run.
 | `ICS_SMTP_*` | Outgoing mail. Without `ICS_SMTP_HOST`, e-mails stay in the database outbox. |
 | `ICS_OAUTH_PRIVATE_KEY_PEM` (or `_PATH`), `ICS_OAUTH_ISSUER`, `ICS_MCP_RESOURCE_URI` | OAuth authorization server for MCP clients. Generate a key with `openssl genrsa -out priv.pem 2048`. |
 | `ICS_OCR_*` | OCR of scanned PDFs: on or off, provider (`local` or `mistral`), page limits and timeouts. |
+| `ICS_SEMANTIC_*` | Search by meaning: on or off (off by default), the OpenAI-compatible embeddings endpoint, model, key, token budget and the index worker, see [Deploying ICS, step 8](./docs/DEPLOY.md#step-8-semantic-search-optional). |
 | `ICS_VAPID_*`, `ICS_NOTIFICATIONS_*` | Web Push keys, notification batching, digest hour and time zone, see [ADR-0023](./docs/decisions/0023-notifications.md). |
 | `ICS_SECURITY_POLICY`, `ICS_TRUSTED_CDN_HOSTS` | HTML bundle scan policy (`permissive` or `strict`) and the base list of trusted script hosts. |
 | `ICS_MAX_ASSET_BYTES`, `ICS_MAX_FILES_PER_BUNDLE` | Size limits. Per-user storage quotas are set by an admin in the UI. |
@@ -378,7 +386,7 @@ Claude Code and Codex CLI.
 | Authorization server metadata (RFC 8414) | `/.well-known/oauth-authorization-server` |
 | OpenID discovery | `/.well-known/openid-configuration` |
 | OAuth endpoints | `/api/auth/oauth/{authorize,token,revoke,register,jwks.json}` |
-| Agent API | `/api/assets/index`, `search-mcp`, `by-slug/{slug}/meta`, `outline`, `files-mcp`, `file-mcp` |
+| Agent API | `/api/assets/index`, `search-mcp` (word or `hybrid` search), `by-slug/{slug}/meta`, `outline`, `files-mcp`, `file-mcp` |
 | Task context pack | `GET /api/context`, see [ADR-0019](./docs/decisions/0019-agent-context-pack.md) |
 | Micro-applications | `/api/micro-applications/...`, see [the micro-applications API](./docs/microapps-api.md) |
 | Safe retries | publication receipts and `expected_version`, see [publication receipts](./docs/publication-receipts-api.md) and [expected version](./docs/expected-version-api.md) |
