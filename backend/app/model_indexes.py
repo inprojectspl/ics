@@ -144,13 +144,6 @@ INDEXES = (
         postgresql_where=_LIVE_ASSET,
     ),
     Index(
-        "ix_assets_search_content_trgm",
-        Asset.search_content,
-        postgresql_using="gin",
-        postgresql_ops={"search_content": "gin_trgm_ops"},
-        postgresql_where=_LIVE_ASSET,
-    ),
-    Index(
         "ix_assets_title_lower_trgm",
         func.lower(Asset.title).label("title_lower"),
         postgresql_using="gin",

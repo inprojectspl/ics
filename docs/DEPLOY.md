@@ -692,7 +692,10 @@ HTML bundle by the text of its pages and text files, and the security scan
 reads that text too. A bundle stored before that release has no such text, so search
 finds it by title, summary and tags only; one that the JSON upload stored while
 its scan was skipped sits at `clean` and has never been looked at. Run the
-backfill once, after the release is deployed:
+backfill once, after the release that carries migration `0058` is deployed. That
+migration drops `ix_assets_search_content_trgm`, a trigram index on the search
+text that no query can use and that every write of the text would otherwise
+maintain, so the backfill only feeds the word index:
 
 ```bash
 docker compose exec backend python -m app.cli bundle-backfill --dry-run --limit 20
