@@ -49,6 +49,14 @@ log = structlog.get_logger(__name__)
 
 _MODULE = "app.html_extract"
 _PAGES = (".html", ".htm")
+
+
+def is_converted_page(path: str | None) -> bool:
+    """Whether the versioned read serves this file of a bundle as converted
+    Markdown (`format=markdown`): a page, not a `.md` or `.txt` file."""
+    return path is not None and path.lower().endswith(_PAGES)
+
+
 _TEXTS = (".md", ".txt")
 # The child stops itself at its budget; the parent kills it a little later,
 # for a child that cannot.

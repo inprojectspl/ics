@@ -200,9 +200,11 @@ async def nearest(
 ) -> list[tuple[int, float]]:
     """The `limit` chunks of `profile` nearest to `query` by cosine distance,
     nearest first, as `(chunk_id, distance)`. An exact scan: no index yet."""
+    # The vector is cast in a subquery, so that it is parsed once and not for
+    # every row when the statement runs under a generic plan.
     result = await session.execute(
         text(
-            f"SELECT chunk_id, embedding <=> {_HALFVEC.format(name='query')} AS distance "
+            f"SELECT chunk_id, embedding <=> (SELECT {_HALFVEC.format(name='query')}) AS distance "
             f"FROM {TABLE} WHERE profile = :profile ORDER BY distance, chunk_id LIMIT :limit"
         ),
         {"query": vector_literal(query), "profile": profile, "limit": limit},

@@ -7,7 +7,10 @@ both windows in one step or from neither, and gives them back with `refund`
 when the provider never did the work. A fixed window can let through up to twice
 its limit across a boundary, so set the limits with some margin. A request
 larger than a whole window is let through alone, because it could never be sent
-otherwise.
+otherwise. A caller that must leave room for others (indexing, so that the
+questions of people are not refused) reserves with `headroom_percent`: it is
+held to what is left of each limit after that share, while the counters are
+shared.
 """
 
 from __future__ import annotations
@@ -58,6 +61,14 @@ _MINUTE = 60
 _DAY = 86_400
 
 
+def _held_to(limit: int, headroom_percent: int) -> int:
+    """`limit` less the share kept for others; a limit of 0 stays "no cap" and a
+    set limit never rounds down to it."""
+    if limit <= 0 or headroom_percent <= 0:
+        return limit
+    return max(1, limit * (100 - headroom_percent) // 100)
+
+
 @dataclass(frozen=True)
 class Reservation:
     """What `reserve` took, and from which windows, for `refund`."""
@@ -81,9 +92,10 @@ class TokenBudget:
         self._per_day = per_day
         self._clock = clock
 
-    async def reserve(self, tokens: int) -> Reservation:
+    async def reserve(self, tokens: int, *, headroom_percent: int = 0) -> Reservation:
         """Take `tokens` from both windows or raise `EmbeddingError` with
-        `retry_after` set to the seconds until the spent window starts over."""
+        `retry_after` set to the seconds until the spent window starts over.
+        The windows count as full `headroom_percent` earlier than their limits."""
         if self._per_minute <= 0 and self._per_day <= 0:
             return Reservation((), tokens)
         now = self._clock()
@@ -92,7 +104,13 @@ class TokenBudget:
         verdict = int(
             await self._reserve(
                 keys=[minute_key, day_key],
-                args=[tokens, self._per_minute, self._per_day, 2 * _MINUTE, 2 * _DAY],
+                args=[
+                    tokens,
+                    _held_to(self._per_minute, headroom_percent),
+                    _held_to(self._per_day, headroom_percent),
+                    2 * _MINUTE,
+                    2 * _DAY,
+                ],
             )
         )
         if verdict == 1:

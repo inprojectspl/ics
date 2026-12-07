@@ -13,8 +13,15 @@ exactly the same expected set of slugs.
 A second matrix covers content rather than visibility: a document held for
 review (ADR-0014) stays listed for every role with access, but each path
 that carries its text answers by role, read-only roles getting none of it.
+
+Both matrices cover `mode=hybrid` of `search-mcp` (ADR-0036) too: its semantic
+channel evaluates access at query time against live rows, so a revoked share,
+the trash, the archive and a held document take effect at once, without the
+index changing.
 """
 
+# Fixtures come from `search_index_rig` and are used as parameters.
+# ruff: noqa: F811
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -23,9 +30,10 @@ import pytest
 
 from app.slug import generate_slug
 from tests.conftest import login_as as _login
-from tests.conftest import mk_admin, mk_asset, mk_user
+from tests.conftest import mk_admin, mk_asset, mk_user, put_blob
 from tests.office_factory import make_docx, office_file
 from tests.pdf_factory import make_pdf, pdf_file
+from tests.search_index_rig import hybrid, rig  # noqa: F401
 
 
 async def _seed_matrix(session):
@@ -380,6 +388,132 @@ async def test_held_document_content_follows_the_role_on_every_content_path(
                     assert r.status_code == 410, (name, path)
                     assert r.json()["code"] == "bundle_withheld", (name, path)
                     assert _HELD_WORD not in r.text, (name, path)
+
+    await check(bypassed=False)
+
+    asset.security_bypass = True
+    await session.commit()
+    await check(bypassed=True)
+
+
+# ---------- mode=hybrid ----------
+
+
+async def _hybrid_slugs(client, q: str, **params) -> set[str]:
+    r = await client.get("/api/assets/search-mcp", params={"q": q, "mode": "hybrid", **params})
+    assert r.status_code == 200, r.text
+    return {item["slug"] for item in r.json()["items"]}
+
+
+async def _index_matrix(session, hybrid, nonce: str) -> None:
+    """Give the matrix's documents text in storage and index them all."""
+    from sqlalchemy import select
+
+    from app.models import Asset
+
+    assets = (await session.scalars(select(Asset).where(Asset.title.like(f"{nonce} %")))).all()
+    for asset in assets:
+        await put_blob(asset, "doc.md", f"# {asset.title}\n\ncontent {asset.title}\n".encode())
+    await hybrid.run()
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_agrees_with_the_visibility_matrix(client, session, hybrid):
+    nonce, principals, _ = await _seed_matrix(session)
+    await _index_matrix(session, hybrid, nonce)
+
+    for name, (principal, expected) in principals.items():
+        await _login(client, principal)
+        r = await client.get(
+            "/api/assets/search-mcp", params={"q": nonce, "mode": "hybrid", "limit": 50}
+        )
+        assert r.status_code == 200, (name, r.text)
+        assert {item["slug"] for item in r.json()["items"]} == expected, name
+        # Everything the person may see is indexed, and nothing else is in scope.
+        assert r.json()["semantic"] == "ready", name
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_follows_a_revoked_share_the_trash_and_the_archive_at_once(
+    client, session, hybrid
+):
+    from sqlalchemy import delete, select, update
+
+    from app.models import Asset, AssetShare
+
+    nonce, principals, a_plain = await _seed_matrix(session)
+    await _index_matrix(session, hybrid, nonce)
+    owner, owned = principals["owner"]
+    share_viewer, _ = principals["share_viewer"]
+    shared = await session.scalar(select(Asset).where(Asset.title == f"{nonce} shared"))
+    assert shared is not None
+    indexed_calls = list(hybrid.provider.calls)
+
+    await _login(client, share_viewer)
+    assert await _hybrid_slugs(client, nonce) == {shared.slug}
+    await session.execute(delete(AssetShare).where(AssetShare.asset_id == shared.id))
+    await session.commit()
+    assert await _hybrid_slugs(client, nonce) == set()
+
+    await _login(client, owner)
+    assert await _hybrid_slugs(client, nonce) == owned
+    for change, expected in [
+        # In the trash: gone for everyone, and back when restored.
+        ({"deleted_at": datetime.now(UTC)}, owned - {a_plain.slug}),
+        ({"deleted_at": None}, owned),
+        # In the archive: only the views that ask for it.
+        ({"archived_at": datetime.now(UTC)}, owned - {a_plain.slug}),
+    ]:
+        await session.execute(update(Asset).where(Asset.id == a_plain.id).values(**change))
+        await session.commit()
+        assert await _hybrid_slugs(client, nonce) == expected, change
+    assert await _hybrid_slugs(client, nonce, archive="all") == owned
+    assert await _hybrid_slugs(client, nonce, archive="archived") == {a_plain.slug}
+
+    # None of it touched the index: no document was embedded again.
+    assert [c for c in hybrid.provider.calls if c[0] == "documents"] == [
+        c for c in indexed_calls if c[0] == "documents"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_hybrid_passages_of_a_held_document_follow_the_role(
+    client, session, fs_storage, monkeypatch, hybrid
+):
+    """ADR-0014 for the semantic channel: a document held for review is listed
+    for every role with access, but only roles that may read it get a passage."""
+    asset, principals = await _seed_held_document(
+        client,
+        session,
+        monkeypatch,
+        upload="/api/assets/document",
+        files=office_file(
+            "held.docx",
+            make_docx(
+                [("h1", f"Chapter {_HELD_WORD}"), ("p", f"Body {_HELD_WORD} text.")], macros=True
+            ),
+        ),
+    )
+    assert (await hybrid.index(asset.id)).outcome.value == "indexed"
+    hybrid.provider.query_as = f"Body {_HELD_WORD} text."
+
+    async def check(*, bypassed: bool) -> None:
+        for name, (principal, reads) in principals.items():
+            await _login(client, principal)
+            r = await client.get(
+                "/api/assets/search-mcp", params={"q": _HELD_WORD, "mode": "hybrid"}
+            )
+            assert r.status_code == 200, (name, r.text)
+            hit = next((h for h in r.json()["items"] if h["slug"] == asset.slug), None)
+            if reads is None:
+                assert hit is None, name
+            elif reads or bypassed:
+                assert hit is not None and hit["passages"], name
+                assert _HELD_WORD in hit["passages"][0]["text"], name
+            else:
+                assert hit is not None and hit["title"] == asset.title, name
+                assert hit["passages"] == [] and hit["snippets"] == [], name
+                assert _HELD_WORD not in r.text, name
 
     await check(bypassed=False)
 

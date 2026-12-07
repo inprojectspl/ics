@@ -61,15 +61,21 @@ def current_profile(settings: Settings) -> Profile:
 
 def card_fingerprint(title: str | None, summary: str | None, tags: Sequence[str]) -> str:
     """What the card chunk of a document is made of, as a digest. `_CARD_SQL`
-    computes the same value in the database."""
+    computes the same value in the database (`card_sql`)."""
     return hashlib.sha256("\n".join([title or "", summary or "", *tags]).encode()).hexdigest()
 
 
-_CARD_SQL = (
-    "encode(sha256(convert_to(array_to_string("
-    "ARRAY[coalesce(a.title, ''), coalesce(a.summary, '')] || coalesce(a.tags, '{}'), "
-    "E'\\n'), 'UTF8')), 'hex')"
-)
+def card_sql(alias: str) -> str:
+    """The same digest in SQL, for the table or alias `alias` of `assets`."""
+    return (
+        "encode(sha256(convert_to(array_to_string("
+        f"ARRAY[coalesce({alias}.title, ''), coalesce({alias}.summary, '')] "
+        f"|| coalesce({alias}.tags, '{{}}'), "
+        "E'\\n'), 'UTF8')), 'hex')"
+    )
+
+
+_CARD_SQL = card_sql("a")
 
 # Not in the trash, not switched off, free of a live claim, past any wait, and
 # either asked for again or different from what the stored chunks describe.

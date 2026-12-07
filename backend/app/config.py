@@ -269,6 +269,17 @@ class Settings(BaseSettings):
     # job on one document.
     semantic_max_document_tokens: int = Field(400_000, ge=1)
     semantic_queue_name: str = "ics:semantic"
+    # Hybrid queries (`mode=hybrid` of `search-mcp`, ADR-0036, "Query"). The
+    # vector of a question is cached for `query_cache_seconds` (0 = no cache).
+    # Each channel offers at most `fusion_depth` documents to the fused list, so
+    # a hybrid result holds at most twice as many. A chunk farther from the
+    # question than `max_distance` (cosine, 0 = no cap) is no match. Indexing
+    # may spend at most `100 - query_reserve_percent` percent of each token
+    # budget window: the rest is left for the questions of people.
+    semantic_query_cache_seconds: NonNegativeInt = 3_600
+    semantic_fusion_depth: int = Field(100, ge=10, le=500)
+    semantic_max_distance: float = Field(0.0, ge=0.0, le=2.0)
+    semantic_query_reserve_percent: int = Field(10, ge=0, le=90)
 
     # Micro-applications (PoC). The shared Node.js broker serves every app on
     # its own origin `<scheme>://<name>.<app_host_suffix>`, `name` being a random

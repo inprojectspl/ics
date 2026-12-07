@@ -188,6 +188,34 @@ def search_filter(q: str, match: SearchMatch = "all") -> ColumnElement[bool]:
     )
 
 
+def exact_title_match(q: str) -> ColumnElement[bool]:
+    """The title of the document (its slug, when it has none) is the query,
+    ignoring case and accents."""
+    title = func.coalesce(Asset.title, Asset.slug)
+    return func.lower(func.unaccent(title)) == func.lower(func.unaccent(q.strip().strip('"')))
+
+
+def exact_name_match(q: str) -> ColumnElement[bool]:
+    """The document is named by the query: its exact title, or its slug (the
+    identifier a link carries). A hybrid search keeps such a hit on top."""
+    return or_(exact_title_match(q), func.lower(Asset.slug) == q.strip().strip('"').lower())
+
+
+_IDENTIFIER_SHAPE = re.compile(r"\d|[./@-]")
+
+
+def is_exact_query(q: str) -> bool:
+    """A query that names a thing instead of asking about it: it has a quoted
+    phrase, or at most two significant words one of which is an identifier, a
+    number or a word joined by `.`, `/`, `@` or `-` (`v1.3`, `file.md`,
+    `ISO 27001`). The words of such a query mean exactly what they say, so
+    a hybrid search puts the word matches before anything found by meaning."""
+    parts = _terms(q)
+    if any(kind == "phrase" for kind, _ in parts):
+        return True
+    return 0 < len(parts) <= 2 and any(_IDENTIFIER_SHAPE.search(" ".join(w)) for _, w in parts)
+
+
 def search_score(q: str, user: User, match: SearchMatch = "all"):
     """Exact titles, then title matches, then weighted text relevance.
 
@@ -197,11 +225,8 @@ def search_score(q: str, user: User, match: SearchMatch = "all"):
     """
     query = query_expression(q, match)
     title = func.coalesce(Asset.title, Asset.slug)
-    exact_title = func.lower(func.unaccent(title)) == func.lower(
-        func.unaccent(q.strip().strip('"'))
-    )
     title_match = _match(func.to_tsvector(SEARCH_CONFIG, title), [title], q, match)
-    rank = case((exact_title, 2.0), (title_match, 1.0), else_=0.0) + func.ts_rank_cd(
+    rank = case((exact_title_match(q), 2.0), (title_match, 1.0), else_=0.0) + func.ts_rank_cd(
         Asset.search_tsv, query, 32
     )
     return rank * graph_signals.rank_factor(user, Asset.id.__clause_element__())

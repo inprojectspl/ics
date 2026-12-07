@@ -1,6 +1,7 @@
 # Hybrid document search: bundle text in the word index, a semantic channel in PostgreSQL
 
-Status: accepted, not implemented yet (amends [ADR-0026](0026-unified-document-search.md))
+Status: accepted; implemented except the `ics-mcp` mode and the measurement that decides enabling it in production
+(amends [ADR-0026](0026-unified-document-search.md))
 
 Scope: `backend/app/search.py`, `backend/app/services/document_search.py`,
 `backend/app/routes/mcp_assets/search.py`, the two HTML bundle creation
@@ -269,16 +270,91 @@ never copied into the index. Passages follow the content rule of
 returned to read-only roles.
 
 **Query.** `GET /api/assets/search-mcp` gains `mode=keyword|hybrid`, default
-`keyword`. In `hybrid` mode the question is embedded once (cached in the
-cache Redis), the nearest chunks are taken from visible documents whose index
-is current, reduced to the best chunk per document, and fused with the word
-channel at document level by reciprocal rank, with exact title and identifier
-matches kept on top. A hit keeps today's shape and adds `passages` (text,
-locator, version); the response adds `semantic: ready|partial|off|error`. A
-document with a stale or missing index is absent from the semantic channel
-only and is never cited from old text. A provider failure or refusal returns
-the word result with `semantic: error`. Changing the default mode and adding
-the mode to the web app are separate decisions after measurement.
+`keyword`, which answers exactly as before (no new field). In `hybrid` mode:
+
+- The question is embedded once. The vector is cached in the cache Redis
+  (`ICS_SEMANTIC_QUERY_CACHE_SECONDS`, an hour; a key holds a digest of the
+  question, never its text) and no database connection is held while the
+  provider works: the request commits before it calls out.
+- The nearest chunks are read by an exact scan from the documents in scope and
+  reduced to the best chunk of each, so that one large bundle cannot fill the
+  list. In scope is what the word channel's own predicates say
+  (`services/search_scope`, evaluated against live rows: permissions, trash,
+  archive, kind, project and the metadata filters) and a current index: a state
+  row `ready` for the version, the text hash, the card and the profile the
+  document has now, the inverse of what the job calls due. A document with a
+  stale or missing index is absent from this channel only and is never cited
+  from old text.
+- Each channel offers its best `ICS_SEMANTIC_FUSION_DEPTH` (100) documents and
+  they are fused by reciprocal rank: a document scores the sum of
+  `1 / (60 + rank)` over the channels that returned it. Hits the word channel
+  is sure of stay on top, in its own order: the document the query names (its
+  exact title or its slug) and, when the query names a thing instead of asking
+  about it (a quoted phrase, or at most two significant words one of which is
+  an identifier: a number, or a word joined by `.`, `/`, `@` or `-`), every
+  word match among the best that channel offers. A question about a number or
+  a file name therefore gets no noise from the semantic channel above its word
+  matches, and the first hit is the word mode's first hit. The result is the
+  best of two lists, not every match: `total` counts the fused documents and
+  pages are cut from them, so past the depth a page shows what the semantic
+  channel found and not the remaining word matches, and a complete listing is
+  the word mode's job. A document superseded for the caller is demoted as the
+  word channel demotes it: what the semantic channel adds for it is halved
+  (`graph_signals.SUPERSEDED_RANK_FACTOR`), so an old version does not lead its
+  successor only because its text is nearer.
+- A hit keeps today's shape and adds `passages`. For a document the semantic
+  channel returned, that is its best chunk as an excerpt of at most 600
+  characters with a locator and the version. The locator is what the versioned
+  read takes (`file-mcp`: `path`, `lines` as `N-M`, `format`, `version`; or
+  `page` or `anchor`): a chunk of a converted HTML page carries
+  `format: "markdown"`, derived from the file's extension and not stored, and a
+  single note names its file. A hit the words found keeps its snippet; a hit
+  only the semantic channel found has no snippet. Passages follow the content
+  rule of [ADR-0014](0014-office-documents.md): text of a held document is not
+  returned to read-only roles, as with snippets.
+- The response adds `semantic`. `ready`: the channel ran and covers every
+  document in scope that is to be indexed. `partial`: it ran, but some are not
+  indexed yet or any more (new, edited since, waiting for a retry, indexed under
+  another profile) and are found by words only; a document a manager left out is
+  not counted. `off`: it did not run (the feature is off, or there is no vector
+  table of the configured dimension). `error`: the question could not be
+  embedded, or the scan failed (a database error is contained in a savepoint).
+  In `off` and `error` the result is the word result, as it is for every
+  failure of the channel: a provider that is down, a rate limit, a spent token
+  budget and an unreachable counter cost recall, never the search.
+- The provider is not asked more than it can answer. A failure that holds for
+  every question (the endpoint down or answering wrongly, the key refused, the
+  whole account limited) is remembered in the cache Redis for 15 seconds, or for
+  as long as the provider asked up to a minute, so an outage costs one slow
+  request (a question waits up to 11 seconds: two tries of 5 seconds) and not one
+  for every search; a question whose vector is cached is still answered. Each
+  account may send 60 questions a minute that are not cached
+  (`ratelimit.SEMANTIC_QUERY`): they draw from the token budget that every user
+  and the indexing job share, and the general limit of 600 requests a minute
+  would let one runaway agent spend all of it. Over the limit the answer is the
+  word result with `semantic: error`.
+- Indexing leaves room for questions: it is held to all but
+  `ICS_SEMANTIC_QUERY_RESERVE_PERCENT` (10) of each token budget window, which
+  questions may use.
+- There is no distance cap by default (`ICS_SEMANTIC_MAX_DISTANCE=0`), so the
+  channel offers the nearest documents even when none is near, with passages,
+  and `total` is not zero while any document in scope is indexed; fusion puts
+  them below what both channels like. The constant of the fusion, the depth and
+  the cap are defaults, not results of the measurement. Until the measurement
+  sets them, hybrid mode stays opt-in and is not offered in `ics-mcp`.
+
+Changing the default mode and adding the mode to the web app are separate
+decisions after measurement.
+
+*Measured* (synthetic documents of 10 chunks, 768 dimensions, PostgreSQL 18 with
+pgvector 0.8 on a Raspberry Pi 4 with default settings and other work on it;
+median of 15 runs, without the call to the provider): a hybrid search takes
+0.32 s for a caller who sees every document and 0.28 s for one who sees 30% of
+them at 10,000 chunks, and 1.4 s and 0.70 s at 50,000. The word search alone
+takes 0.07 to 0.21 s on the same data. The exact scan is most of it: 0.19 and
+0.10 s at 10,000 chunks, 1.0 and 0.35 s at 50,000. The vector of the question is
+cast once per scan (a scalar subquery): as a bare expression over a parameter a
+generic plan parses it again for every chunk, which cost 2.3 s at 10,000 chunks.
 
 **Vectors.** `halfvec(768)` compared by cosine distance: about 1.5 KB per
 chunk, stored in the row. 1,536 dimensions in full precision are 6 KB per
@@ -337,9 +413,10 @@ carry `pgvector`, so the semantic tests run everywhere.
   reach the shared environment of other workers or the child processes that
   parse uploads, which inherit their parent's environment.
 - Indexing is paced by a tokens-per-minute limit and a daily budget set below
-  the provider's quota, which indexing and queries share. A rate-limit
-  refusal means wait and retry, not a failed document. Logs carry counts and
-  codes, never document or query text; enabling and disabling are audited.
+  the provider's quota, which indexing and queries share, and indexing keeps a
+  share of each window free for queries. A rate-limit refusal means wait and
+  retry, not a failed document. Logs carry counts and codes, never document or
+  query text; enabling and disabling are audited.
 
 ### Not decided here
 
@@ -353,7 +430,10 @@ carry `pgvector`, so the semantic tests run everywhere.
 ## Reactivation trigger
 
 - Exact scan exceeds the latency budget, or chunks pass a few hundred
-  thousand: add HNSW.
+  thousand: add HNSW. At 50,000 chunks a caller who sees every document waits
+  1.4 s. Before HNSW, the cheaper step is to store the document's id in the
+  vector table, so that the scan filters by a set of documents and needs neither
+  the join to the chunks nor the sort of every chunk.
 - The embedding model is withdrawn (the provider lists `gemini-embedding-001`
   for shutdown not before 2028-05-14), image embeddings are wanted, or the
   measurement favours another model: change the profile and embed everything
@@ -406,6 +486,9 @@ relevant documents) and settles chunk size, dimension and fusion settings.
   [ADR-0014](0014-office-documents.md) (held documents),
   [ADR-0016](0016-asset-relation-graph.md) (expected scale),
   [ADR-0021](0021-document-ocr.md) (OCR and its worker).
+- `backend/app/services/search_scope.py`, `backend/app/services/search_fusion.py`,
+  `backend/app/services/search_index/query.py`,
+  `backend/app/routes/mcp_assets/search_hybrid.py`.
 - `backend/app/search.py`, `backend/app/html_markdown.py`,
   `backend/app/services/read_size.py`,
   `backend/app/services/asset_versions.py`,

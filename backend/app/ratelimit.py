@@ -35,6 +35,10 @@ OAUTH_AUTHORIZE = RateLimit("oauth_authorize", limit=30, window_seconds=60)
 
 # MCP endpoints, per user: catches a runaway agent loop, not a human.
 MCP_API = RateLimit("mcp_api", limit=600, window_seconds=60)
+# A hybrid search (ADR-0036) that is not served from the cache sends its question
+# to the embedding provider and draws tokens from a budget that every user and the
+# indexing job share. An agent loop has no reason to ask more than once a second.
+SEMANTIC_QUERY = RateLimit("semantic_query", limit=60, window_seconds=60)
 # Each Google Sheets sync step reads the whole sheet (ADR-0031).
 SHEETS_SYNC = RateLimit("sheets_sync", limit=30, window_seconds=60)
 
