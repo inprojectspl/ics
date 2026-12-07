@@ -75,6 +75,11 @@ async def place(settings: Settings) -> AsyncIterator[None]:
         places.release()
 
 
+def is_html_path(path: str) -> bool:
+    """Whether `path` names an HTML page, the only file this module converts."""
+    return path.lower().endswith((".html", ".htm"))
+
+
 async def convert(page: bytes, settings: Settings, *, timeout: float) -> PageText:
     """A page (UTF-8 bytes) converted in a child process.
     `timeout` limits the conversion itself; the wait for a free place has its

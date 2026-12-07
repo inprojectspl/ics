@@ -165,7 +165,9 @@ async def _process(
     if asset is None:
         return _Outcome(done=False)
     before = _Before.of(asset)
-    await bundle_text.refresh(asset, settings, session, actor=None)
+    # Nobody is about to read these pages: they would only crowd out the pages
+    # that are read from the shared cache.
+    await bundle_text.refresh(asset, settings, session, actor=None, warm_cache=False)
     approval = _keep_approval(asset, before)
     # Named in the UPDATE with its own value, `updated_at` is not moved by its
     # `onupdate`. Set only now: the refresh reads (the CDN allow-list), and a

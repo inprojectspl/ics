@@ -284,9 +284,11 @@ without configuration; the rest needs:
   # `--appendonly yes` to the redis command in your compose override
   ```
 
-  Rendered Markdown goes to the separate `redis-cache` service, capped at
-  `ICS_RENDER_CACHE_MAXMEMORY` (128mb) with LRU eviction and no persistence,
-  so a full cache drops old renders instead of taking the main Redis's memory.
+  Rendered Markdown, and the Markdown that agents read from converted HTML
+  pages (`pmd:` keys, ADR-0036), go to the separate `redis-cache` service,
+  capped at `ICS_RENDER_CACHE_MAXMEMORY` (128mb) with LRU eviction and no
+  persistence, so a full cache drops old entries instead of taking the main
+  Redis's memory; a dropped page is converted again at its next read.
 
 ## Step 8: semantic search (optional)
 
@@ -305,14 +307,22 @@ job; the query mode comes with its own step.
 - **Endpoint.** Any server that speaks the OpenAI embeddings protocol: ICS
   posts to `{ICS_SEMANTIC_BASE_URL}/embeddings` with `Authorization: Bearer
   <key>`, so give the base URL the way an OpenAI SDK takes it (usually ending
-  in `/v1`). The backend needs outbound HTTPS to it. `ICS_SEMANTIC_MODEL` is
-  the model name that server expects and `ICS_SEMANTIC_DIMENSIONS` (768) is
+  in `/v1`). `backend` and `index-worker` both reach it, over outbound HTTPS or,
+  for a gateway that runs as a container in the proxy's network
+  (`ICS_EDGE_NETWORK`), by its service name, for example
+  `http://litellm:4000/v1`. Both services are attached to that network, and
+  Docker resolves a service name only for containers in the same network:
+  anywhere else the lookup falls through to the host's DNS, where a `search`
+  domain can turn the bare name into a public address with the port closed.
+  After a deploy, `docker compose -p ics exec index-worker getent ahosts litellm`
+  must print the same address as the same command in `backend`.
+  `ICS_SEMANTIC_MODEL` is the model name that server expects and `ICS_SEMANTIC_DIMENSIONS` (768) is
   the vector length ICS asks for; changing either re-indexes every document.
   Keep `ICS_SEMANTIC_TASK_TYPES` on for models that take a document-or-query
   hint (Gemini embeddings behind a LiteLLM gateway do) and set it to 0 for a
   server that rejects request fields it does not know.
 - **The key.** Create a key for ICS alone, with its own budget and rate limits
-  on the gateway, and set it as the masked, protected CI/CD variable
+  on the gateway, and keep it with the other secrets of step 3 as
   `ICS_SEMANTIC_API_KEY`. `compose.yaml` passes the `ICS_SEMANTIC_*` block to
   the `backend` and `index-worker` services only. The other workers copy
   `arq-worker`'s environment, so never add the key to a block they share. ICS also withholds every `ICS_*`
@@ -327,8 +337,11 @@ job; the query mode comes with its own step.
   quota, which other applications may share (Google, for one, counts quota per
   project, not per key). Indexing waits out a spent per-minute budget (up to
   five minutes per request) and stops at a spent daily budget; a query does
-  not wait, so a search returns its word results at once. A request that fails
-  without the provider doing any work gives its tokens back. The counters live
+  not wait, so a search returns its word results at once. Indexing is held to
+  all but `ICS_SEMANTIC_QUERY_RESERVE_PERCENT` (10) of each window, which only
+  questions may use, so they are not refused while the first run is going.
+  A request that fails without the provider doing any work gives its tokens
+  back. The counters live
   in Redis in fixed windows, so a burst across a boundary can pass up to twice
   the limit, and a request larger than a whole window goes through alone.
 - **Requests and retries.** Texts go out 16 per request. Indexing gives a
@@ -420,6 +433,46 @@ job; the query mode comes with its own step.
   `PUT /api/assets/{id}/semantic-index` and `{"enabled": false}`. Its chunks and
   vectors are deleted, nothing more of it goes to the provider, the word search
   is unchanged, and the change is audited. `{"enabled": true}` takes it back.
+
+- **Searching by meaning.** `GET /api/assets/search-mcp?mode=hybrid` (the
+  default, `keyword`, is the word search and answers as before) embeds the
+  question once, reads the nearest chunks of the documents the caller may see
+  whose index is current, and fuses them with the word results. Each channel
+  offers `ICS_SEMANTIC_FUSION_DEPTH` (100) documents, so `total` counts at most
+  twice that many (so past that depth a page shows what the semantic channel
+  found, not the remaining word matches) and a complete listing is the word
+  mode's job. A document superseded for the caller is demoted as in the word
+  search. A hit gains
+  `passages` (an excerpt of 600 characters with its locator and version) and the
+  page `semantic`: `ready`, `partial` (some documents in scope are not indexed
+  yet or any more, and are found by words only), `off` (not enabled, or no
+  vector table of the configured dimension) or `error` (the question could not
+  be embedded, or the scan failed). Whatever goes wrong in the semantic channel,
+  a provider that is down, a rate limit, a spent budget, an unreachable counter,
+  the result is the word result, so it costs recall and never the search. A
+  failure that holds for every question is remembered for 15 seconds (up to a
+  minute when the provider says how long), so an outage costs one slow request
+  (up to 11 seconds) and not every search; the cache Redis holds that memory too,
+  and turning the vector cache off does not turn it off. An account may send 60
+  questions a minute that are not cached; more get the word result. The vector
+  of a question is cached for
+  `ICS_SEMANTIC_QUERY_CACHE_SECONDS` (3600; 0 turns the cache off); the key holds
+  a digest, never the question. `ICS_SEMANTIC_MAX_DISTANCE` (0, no cap) drops
+  chunks farther than that cosine distance: leave it until a measurement says
+  where useful matches end (without it a question with no good match still gets
+  its nearest documents, so keep the mode opt-in until it is set). The scan is exact, and its time is proportional to
+  the chunks of the documents the caller may see. **Measured** on synthetic
+  documents of 10 chunks, 768 dimensions, PostgreSQL 18 with pgvector 0.8 on a
+  Raspberry Pi 4 (4 cores, 4 GB, default database settings, other work running
+  on it), without the call to the provider, which adds the time of the gateway
+  on a cache miss. In the median a hybrid search takes 0.32 s for a caller who
+  sees every document and 0.28 s for one who sees 30% of them at 10,000 chunks, and
+  1.4 s and 0.70 s at 50,000; the word search alone takes 0.07 to 0.21 s on the
+  same data. The scan is most of it (0.19 and 0.10 s at 10,000 chunks, 1.0 and
+  0.35 s at 50,000); the rest is the word channel, the count that tells `ready`
+  from `partial`, and the page.
+  Beyond a few hundred thousand chunks add an HNSW index (ADR-0036).
+  The `search_request` log line of a hybrid search carries `mode` and `semantic`.
 
 ## Micro-applications (optional)
 
@@ -642,7 +695,11 @@ Every search request writes one line:
 `index` (`/api/assets/index?q=`) or `search-mcp`. `duration_ms` is the time
 in the handler, `hits` the size of the returned page, `total` the number of
 matching documents (`null` for `index`, which pages by cursor). The text of
-the query is not in this line, only its length.
+the query is not in this line, only its length. A `mode=hybrid` request of
+`search-mcp` adds `mode` and `semantic` (`ready`, `partial`, `off` or `error`);
+its `duration_ms` includes the wait for the provider when the question's vector
+is not cached, and a question that could not be embedded writes a
+`semantic_query.embed_failed` line with its code, never its text.
 
 **The access log does contain it.** uvicorn logs the request line of every
 call, and a search carries its words in the address (`?q=...`). Treat the
@@ -690,7 +747,10 @@ HTML bundle by the text of its pages and text files, and the security scan
 reads that text too. A bundle stored before that release has no such text, so search
 finds it by title, summary and tags only; one that the JSON upload stored while
 its scan was skipped sits at `clean` and has never been looked at. Run the
-backfill once, after the release is deployed:
+backfill once, after the release that carries migration `0058` is deployed. That
+migration drops `ix_assets_search_content_trgm`, a trigram index on the search
+text that no query can use and that every write of the text would otherwise
+maintain, so the backfill only feeds the word index:
 
 ```bash
 docker compose exec backend python -m app.cli bundle-backfill --dry-run --limit 20

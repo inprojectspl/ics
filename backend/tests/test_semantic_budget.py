@@ -97,6 +97,35 @@ async def test_the_day_window_reopens_at_midnight_utc():
 
 
 @pytest.mark.asyncio
+async def test_a_reservation_with_headroom_is_held_below_the_limit():
+    budget = _budget(_Clock(_NOON), per_minute=100, per_day=1000)
+
+    await budget.reserve(80, headroom_percent=10)
+    with pytest.raises(EmbeddingError) as spent:
+        await budget.reserve(20, headroom_percent=10)
+    # The share kept back is for a caller that asks without headroom.
+    await budget.reserve(20)
+
+    assert spent.value.code == "embedding_budget_minute"
+    with pytest.raises(EmbeddingError) as full:
+        await budget.reserve(1)
+    assert full.value.code == "embedding_budget_minute"
+
+
+@pytest.mark.asyncio
+async def test_headroom_never_turns_a_limit_into_no_limit():
+    clock = _Clock(_NOON)
+    one_token = _budget(clock, per_minute=1)
+
+    await one_token.reserve(1, headroom_percent=90)
+    with pytest.raises(EmbeddingError):
+        await one_token.reserve(1, headroom_percent=90)
+    # A window without a limit stays without one.
+    unlimited = _budget(clock, per_day=0)
+    await unlimited.reserve(10**9, headroom_percent=90)
+
+
+@pytest.mark.asyncio
 async def test_a_refused_request_takes_nothing_from_the_other_window():
     budget = _budget(_Clock(_NOON), per_minute=100, per_day=150)
 
@@ -173,6 +202,22 @@ async def test_a_spent_budget_refuses_a_query_before_any_request_is_sent(monkeyp
     assert [event["event"] for event in logs] == ["semantic.embed_failed"]
     assert logs[0]["code"] == "embedding_budget_minute"
     assert "no endpoint should see" not in json.dumps(logs, default=str)
+
+
+@pytest.mark.asyncio
+async def test_indexing_leaves_a_share_of_the_budget_for_questions(monkeypatch):
+    _patch_sleep(monkeypatch)  # time does not pass, so the window never reopens
+    budget = _budget(_Clock(_NOON), per_minute=100)
+    provider = OpenAICompatibleProvider(settings(semantic_query_reserve_percent=20), budget)
+    provider.transport = httpx.MockTransport(echo_handler([]))
+
+    await provider.embed_documents([_TEN_TOKENS] * 8)  # 80 tokens: all that indexing may take
+    with pytest.raises(EmbeddingError) as spent:
+        await provider.embed_documents([_TEN_TOKENS])
+    question = await provider.embed_query(_TEN_TOKENS)
+
+    assert spent.value.code == "embedding_budget_minute"
+    assert len(question) == 8
 
 
 @pytest.mark.asyncio

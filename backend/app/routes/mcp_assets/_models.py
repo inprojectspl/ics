@@ -149,6 +149,30 @@ class SearchSnippet(BaseModel):
     page: int | None = None
 
 
+class PassageLocator(BaseModel):
+    """Where a passage is, in the terms of the versioned read (ADR-0036): the
+    file of a collection or bundle, a line range, a page, a heading anchor. Only
+    what the passage has is set."""
+
+    path: str | None = None
+    # `N-M`, 1-based and inclusive, as the `lines` parameter of the read.
+    lines: str | None = None
+    page: int | None = None
+    anchor: str | None = None
+    # Set when the read must be asked for it (`format=markdown`): the lines and
+    # the text are those of a converted HTML page, not of the file's own text.
+    format: Literal["markdown"] | None = None
+
+
+class Passage(BaseModel):
+    """The part of a document that answers a question best (`mode=hybrid`):
+    an excerpt of its text, where to read it, and the version it belongs to."""
+
+    text: str
+    locator: PassageLocator
+    version: int
+
+
 class SearchHit(BaseModel):
     id: UUID
     slug: str
@@ -167,6 +191,12 @@ class SearchHit(BaseModel):
     # In the archive: found only with `archive=archived|all` (ADR-0029).
     archived: bool = False
     snippets: list[SearchSnippet]
+    # `mode=hybrid` only: the best passage found by meaning, none for a hit the
+    # words alone found or whose text the role may not read.
+    passages: list[Passage] = Field(default_factory=list)
+
+
+SemanticState = Literal["ready", "partial", "off", "error"]
 
 
 class SearchPage(BaseModel):
@@ -175,3 +205,9 @@ class SearchPage(BaseModel):
     offset: int
     limit: int
     has_more: bool
+    # `mode=hybrid` only. `ready`: the semantic channel ran and covers every
+    # document in scope; `partial`: it ran, but some documents in scope are not
+    # indexed yet (or not any more) and are found by words only; `off`: it did
+    # not run (not enabled, or no vector table); `error`: the question could not
+    # be embedded. Without `ready` and `partial` the result is the word search.
+    semantic: SemanticState | None = None

@@ -68,7 +68,7 @@ async def _drop_comments(text: str, settings: Settings) -> str:
 
 def markdown_converter(path: str) -> Converter:
     """The conversion `format=markdown` applies to the file at `path`."""
-    if path.lower().endswith((".html", ".htm")):
+    if html_pages.is_html_path(path):
         return _page_to_markdown
     if is_markdown_path(path):
         return _drop_comments

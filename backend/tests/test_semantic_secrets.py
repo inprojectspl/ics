@@ -197,6 +197,15 @@ def test_the_index_job_runs_in_a_service_of_its_own_that_holds_the_key():
     assert all(services[name]["command"] != job["command"] for name in others)
 
 
+def test_the_index_job_joins_the_proxy_network_to_reach_a_gateway_there():
+    job = _load((ROOT / "compose.yaml").read_text())["services"]["index-worker"]
+
+    # The gateway often runs in the proxy's network (`edge`). Docker answers its service name only
+    # inside that network; anywhere else the lookup falls through to the host's DNS, where a
+    # `search` domain can turn the bare name into a public address with the port closed.
+    assert {"ics", "edge"} <= set(job["networks"])
+
+
 # ---------- documentation ----------
 
 

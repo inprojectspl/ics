@@ -24,9 +24,11 @@ def record(
     hits: int,
     offset: int = 0,
     total: int | None = None,
+    **extra: str | int | None,
 ) -> None:
     """`hits` is the size of the returned page, `total` the number of
-    matching documents where the endpoint counts them."""
+    matching documents where the endpoint counts them; `extra` adds fields that
+    are codes or counts (the mode of a search, say), never text."""
     log.info(
         "search_request",
         endpoint=endpoint,
@@ -38,4 +40,5 @@ def record(
         match=match,
         query_chars=len(q),
         query_words=len(q.split()),
+        **extra,
     )

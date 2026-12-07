@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -47,6 +47,7 @@ class _Policy:
     attempts: int  # tries on a rate limit, a server error or a timeout
     max_wait: float  # longest pause between tries, whatever Retry-After asks for
     budget_wait: float  # total seconds a spent per-minute budget may be waited out
+    headroom: int = 0  # percent of each budget window that is left to others
 
 
 _INDEXING = _Policy(timeout=30.0, attempts=3, max_wait=30.0, budget_wait=300.0)
@@ -65,15 +66,17 @@ class OpenAICompatibleProvider:
         self._headers = {"Authorization": f"Bearer {settings.semantic_api_key.get_secret_value()}"}
         self._task_types = settings.semantic_task_types
         self._budget = budget
+        # Indexing leaves a share of each budget window for the questions of people.
+        self._indexing = replace(_INDEXING, headroom=settings.semantic_query_reserve_percent)
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         if not texts:
             return vectors
-        async with self._client(_INDEXING) as client:
+        async with self._client(self._indexing) as client:
             for start in range(0, len(texts), _BATCH_SIZE):
                 batch = texts[start : start + _BATCH_SIZE]
-                vectors.extend(await self._embed(client, batch, _DOCUMENT, _INDEXING))
+                vectors.extend(await self._embed(client, batch, _DOCUMENT, self._indexing))
         return vectors
 
     async def embed_query(self, text: str) -> list[float]:
@@ -118,7 +121,7 @@ class OpenAICompatibleProvider:
         waited = 0.0
         while True:
             try:
-                return await self._budget.reserve(tokens)
+                return await self._budget.reserve(tokens, headroom_percent=policy.headroom)
             except EmbeddingError as spent:
                 pause = spent.retry_after or 1.0
                 if spent.code != "embedding_budget_minute" or waited + pause > policy.budget_wait:

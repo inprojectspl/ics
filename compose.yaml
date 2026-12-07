@@ -59,6 +59,11 @@ x-semantic-env: &semantic-env
   ICS_SEMANTIC_TASK_TYPES: ${ICS_SEMANTIC_TASK_TYPES:-1}
   ICS_SEMANTIC_TOKENS_PER_MINUTE: ${ICS_SEMANTIC_TOKENS_PER_MINUTE:-20000}
   ICS_SEMANTIC_DAILY_TOKENS: ${ICS_SEMANTIC_DAILY_TOKENS:-0}
+  # Hybrid queries (`mode=hybrid`) and the share of the budget kept for them.
+  ICS_SEMANTIC_QUERY_CACHE_SECONDS: ${ICS_SEMANTIC_QUERY_CACHE_SECONDS:-3600}
+  ICS_SEMANTIC_FUSION_DEPTH: ${ICS_SEMANTIC_FUSION_DEPTH:-100}
+  ICS_SEMANTIC_MAX_DISTANCE: ${ICS_SEMANTIC_MAX_DISTANCE:-0}
+  ICS_SEMANTIC_QUERY_RESERVE_PERCENT: ${ICS_SEMANTIC_QUERY_RESERVE_PERCENT:-10}
 
 x-semantic-job-env: &semantic-job-env
   # How the indexing job paces and retries itself (ADR-0036, section 3). For
@@ -244,6 +249,13 @@ services:
     command: ["arq", "app.jobs.index_worker.IndexWorkerSettings"]
     environment:
       <<: [*worker-env, *semantic-env, *semantic-job-env]
+    # On `edge` like the backend: a gateway that runs in the proxy's network is
+    # reached by its service name, and Docker answers that name only inside the
+    # network. Elsewhere the lookup falls through to the host's DNS and its
+    # search domains.
+    networks:
+      - ics
+      - edge
 
   # Automatic Google Sheets syncs (ADR-0031, ADR-0032): an own queue, so a
   # burst of syncs never delays publications or notifications. Idle without
