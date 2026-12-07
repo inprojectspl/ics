@@ -287,6 +287,55 @@ without configuration; the rest needs:
   `ICS_RENDER_CACHE_MAXMEMORY` (128mb) with LRU eviction and no persistence,
   so a full cache drops old renders instead of taking the main Redis's memory.
 
+## Step 8: semantic search (optional)
+
+Design: `docs/decisions/0036-hybrid-document-search.md`. Semantic search finds
+documents by meaning as well as by words. A fresh installation has it off and
+an existing one is unchanged: with no key there is no feature and no outbound
+call. Switch it on with `ICS_SEMANTIC_ENABLED=1` once the endpoint, the model
+and the key are set. This step covers the embedding provider; the index and
+the query mode come with their own steps.
+
+- **What leaves the instance.** With the feature on, the text of every indexed
+  chunk, every document card and every hybrid query goes to the endpoint in
+  `ICS_SEMANTIC_BASE_URL` and on to its model provider. No user identity and no
+  permissions are sent. Before enabling it, check the provider's terms for the
+  plan in use and whether a gateway in front of it stores request content.
+- **Endpoint.** Any server that speaks the OpenAI embeddings protocol: ICS
+  posts to `{ICS_SEMANTIC_BASE_URL}/embeddings` with `Authorization: Bearer
+  <key>`, so give the base URL the way an OpenAI SDK takes it (usually ending
+  in `/v1`). The backend needs outbound HTTPS to it. `ICS_SEMANTIC_MODEL` is
+  the model name that server expects and `ICS_SEMANTIC_DIMENSIONS` (768) is
+  the vector length ICS asks for; changing either re-indexes every document.
+  Keep `ICS_SEMANTIC_TASK_TYPES` on for models that take a document-or-query
+  hint (Gemini embeddings behind a LiteLLM gateway do) and set it to 0 for a
+  server that rejects request fields it does not know.
+- **The key.** Create a key for ICS alone, with its own budget and rate limits
+  on the gateway, and set it as the masked, protected CI/CD variable
+  `ICS_SEMANTIC_API_KEY`. `compose.yaml` passes the `ICS_SEMANTIC_*` block to
+  the `backend` service only. The workers copy `arq-worker`'s environment, so
+  never add the key to a block they share. ICS also withholds every `ICS_*`
+  variable from the child processes that parse uploads, so the key (and the
+  database password) stays out of their environment. That is hygiene, not a
+  sandbox: a child running as the same user could still read its parent's
+  environment through `/proc`.
+- **Budget.** `ICS_SEMANTIC_TOKENS_PER_MINUTE` (20000) and
+  `ICS_SEMANTIC_DAILY_TOKENS` (0, no cap) limit what indexing and queries
+  spend together, counted with the token estimate ICS reports to agents (about
+  4 characters per token, 2.7 for Polish). Set them below the provider's
+  quota, which other applications may share (Google, for one, counts quota per
+  project, not per key). Indexing waits out a spent per-minute budget (up to
+  five minutes per request) and stops at a spent daily budget; a query does
+  not wait, so a search returns its word results at once. A request that fails
+  without the provider doing any work gives its tokens back. The counters live
+  in Redis in fixed windows, so a burst across a boundary can pass up to twice
+  the limit, and a request larger than a whole window goes through alone.
+- **Requests and retries.** Texts go out 16 per request. Indexing gives a
+  request 30 seconds and retries a rate limit (429), a server error or a
+  timeout up to three times with a growing pause that follows `Retry-After`
+  up to 30 seconds. A query gives a request 5 seconds and tries twice. Logs
+  carry counts and codes, never document or query text and never the key.
+
 ## Micro-applications (optional)
 
 Small apps with their own data (`micro_application` assets), run by a shared

@@ -25,6 +25,7 @@ from app.models.ocr import DocumentOcr
 from app.models.projects import Project, ProjectMember
 from app.models.publications import PublicationReceipt
 from app.models.relations import AssetRelation, DuplicateDismissal
+from app.models.search_index import AssetChunk, AssetIndexState
 from app.models.sharing import AssetProjectShare, AssetShare, ShareLink
 from app.models.sheets import GoogleGrant, SheetBase, SheetLink, SheetMapping, SheetOperation
 from app.models.storage_cleanup import StorageCleanup
@@ -33,7 +34,9 @@ from app.models.users import AuthAttempt, EmailOutbox, User
 
 __all__ = [
     "Asset",
+    "AssetChunk",
     "AssetExternalRef",
+    "AssetIndexState",
     "AssetPin",
     "AssetProjectShare",
     "AssetRelation",

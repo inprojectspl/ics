@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import Field, NonNegativeInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings refuses this value outside debug.
@@ -205,6 +205,26 @@ class Settings(BaseSettings):
     vapid_private_key: str = ""
     vapid_subject: str = ""
 
+    # Semantic search (ADR-0036). Off by default: without a key there is no
+    # feature and no outbound call. Vectors come from an OpenAI-compatible
+    # endpoint (`POST {base_url}/embeddings`); the base URL is the one the
+    # OpenAI SDKs take, e.g. https://gateway.example.com/v1. The key goes to
+    # the backend and the indexing job only (compose.yaml).
+    semantic_enabled: bool = False
+    semantic_base_url: str = ""
+    semantic_api_key: SecretStr = SecretStr("")
+    semantic_model: str = ""
+    # Vector length asked from the model. It is part of the index profile, so
+    # changing it re-indexes every document.
+    semantic_dimensions: int = Field(768, ge=1, le=4096)
+    # Tell the model whether a text is a document or a query (`task_type`).
+    # Turn off for a server that rejects request fields it does not know.
+    semantic_task_types: bool = True
+    # Budget shared by indexing and queries, set below the provider's own
+    # quota: tokens per minute and per UTC day (0 = no cap).
+    semantic_tokens_per_minute: NonNegativeInt = 20_000
+    semantic_daily_tokens: NonNegativeInt = 0
+
     # Micro-applications (PoC). The shared Node.js broker serves every app on
     # its own origin `<scheme>://<name>.<app_host_suffix>`, `name` being a random
     # 8-character label reserved for good (the long `a-<asset hex>-prod` host
@@ -242,6 +262,15 @@ class Settings(BaseSettings):
             if host and len(hex_) == 32:
                 out[host] = hex_
         return out
+
+    @property
+    def semantic_active(self) -> bool:
+        """The semantic channel may call a provider: switched on and configured."""
+        return self.semantic_enabled and bool(
+            self.semantic_base_url
+            and self.semantic_model
+            and self.semantic_api_key.get_secret_value()
+        )
 
     @property
     def allowed_domain_list(self) -> list[str]:
