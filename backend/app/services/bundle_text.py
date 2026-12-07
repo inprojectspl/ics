@@ -42,7 +42,7 @@ from app.collections_io import (
 from app.config import Settings
 from app.html_extract import frame_pages
 from app.models import Asset, User
-from app.services import asset_security, html_pages
+from app.services import asset_security, html_pages, page_cache
 from app.token_estimate import tokens_for_text
 
 log = structlog.get_logger(__name__)
@@ -231,13 +231,16 @@ async def _convert(
     return converted, result["stopped"]
 
 
-async def page_texts(asset: Asset, settings: Settings, *, strict: bool = False) -> list[PageText]:
+async def page_texts(
+    asset: Asset, settings: Settings, *, strict: bool = False, warm_cache: bool = False
+) -> list[PageText]:
     """The text of every page and text file of the bundle's current version,
     entry first, as each file reads: the Markdown of a page, a text file as
     it is. Files past the input budget, pages that cannot be converted and
     files that are not UTF-8 text are left out. With `strict`, a conversion
     that gave nothing at all (`ConversionUnavailable`) is raised instead of
-    left out."""
+    left out. With `warm_cache`, the entry page's Markdown goes into the page
+    cache (`page_cache`), so the first read after a write needs no child."""
     files = await list_version_files_with_sizes(asset, asset.version, settings)
     paths, left_out = _select(files, asset.entry_path, settings.html_bundle_text_max_input_bytes)
     raws = await _read_all(asset, paths, settings)
@@ -254,6 +257,14 @@ async def page_texts(asset: Asset, settings: Settings, *, strict: bool = False) 
     if strict and stopped in _UNAVAILABLE:
         raise ConversionUnavailable(stopped)
     converted_by_path = dict(zip(page_paths, converted, strict=True))
+    entry_path = asset.entry_path
+    entry = converted_by_path.get(entry_path) if entry_path is not None else None
+    if warm_cache and entry_path is not None and entry is not None:
+        # The default read of the bundle is this page as Markdown, often by the
+        # agent that has just published it. The key holds the page's own bytes,
+        # so an entry for a write that is rolled back cannot serve other bytes.
+        key = page_cache.cache_key(asset.id, asset.version, entry_path, raws[entry_path])
+        await page_cache.put(key, entry.markdown)
 
     texts: list[PageText] = []
     for path in paths:
@@ -394,10 +405,10 @@ def merge(
     return BundleText(joined or None, tuple(kept), entry_text, truncated)
 
 
-async def collect(asset: Asset, settings: Settings) -> BundleText:
+async def collect(asset: Asset, settings: Settings, *, warm_cache: bool = False) -> BundleText:
     """The pages and text files of the bundle's current version as one
     stored text, with the pieces a write needs."""
-    pages = await page_texts(asset, settings)
+    pages = await page_texts(asset, settings, warm_cache=warm_cache)
     bundle = await asyncio.to_thread(
         merge, pages, entry_path=asset.entry_path, max_chars=settings.html_bundle_text_max_chars
     )
@@ -413,13 +424,20 @@ async def collect(asset: Asset, settings: Settings) -> BundleText:
 
 
 async def refresh(
-    asset: Asset, settings: Settings, session: AsyncSession, *, actor: User | None
+    asset: Asset,
+    settings: Settings,
+    session: AsyncSession,
+    *,
+    actor: User | None,
+    warm_cache: bool = True,
 ) -> dict | None:
     """Everything a bundle write derives from its files, from one
     conversion: the scan result (with the advisory rule on the text and on
     the text the pages hide), `search_content` and `read_tokens`. Returns the
-    scan summary; the caller commits."""
-    bundle = await collect(asset, settings)
+    scan summary; the caller commits. The entry page's Markdown also goes into
+    the page cache (`warm_cache`), because a page that has just been written
+    is about to be read; a run over old bundles has no such reader."""
+    bundle = await collect(asset, settings, warm_cache=warm_cache)
     summary = await asset_security.scan_and_apply(
         asset,
         settings,

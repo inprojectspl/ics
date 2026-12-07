@@ -284,9 +284,11 @@ without configuration; the rest needs:
   # `--appendonly yes` to the redis command in your compose override
   ```
 
-  Rendered Markdown goes to the separate `redis-cache` service, capped at
-  `ICS_RENDER_CACHE_MAXMEMORY` (128mb) with LRU eviction and no persistence,
-  so a full cache drops old renders instead of taking the main Redis's memory.
+  Rendered Markdown, and the Markdown that agents read from converted HTML
+  pages (`pmd:` keys, ADR-0036), go to the separate `redis-cache` service,
+  capped at `ICS_RENDER_CACHE_MAXMEMORY` (128mb) with LRU eviction and no
+  persistence, so a full cache drops old entries instead of taking the main
+  Redis's memory; a dropped page is converted again at its next read.
 
 ## Step 8: semantic search (optional)
 

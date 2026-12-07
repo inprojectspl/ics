@@ -136,6 +136,27 @@ Until each step below ships, the code follows ADR-0026.
   under its own rule (`prompt_injection_hidden`), also a warning that never
   blocks, and stays out of the search text, the read size and the Markdown
   an agent reads.
+- The Markdown of a page is kept for reads (`services/page_cache.py`, the
+  pattern of ADR-0006): the bytes of a version never change, so the text is a
+  function of the bytes and of the converter. The key holds the asset, the
+  version, the path, a hash of the page's bytes and a fingerprint of the
+  converter (the source of `html_markdown` and `html_extract`, the versions of
+  beautifulsoup4, soupsieve and markdownify, the Python version), so an entry
+  is never served for other bytes, another version, another asset or another
+  converter, and a write that is rolled back and frees its version number for
+  other bytes cannot serve its old text. The lifetime is seven days; Markdown
+  above 1 MiB is served and not kept. A read stores what it converted; a write
+  stores the entry page, which the default read returns, and no other page,
+  because a bundle may have hundreds; the backfill of old bundles stores none.
+  Redis is optional, as for rendered
+  documents: a fault, a failed conversion and a page above the cap fall back to
+  converting. A hit needs no conversion place, so reads of pages already
+  converted do not queue behind a conversion of a whole bundle. The production
+  image compiles the bytecode of the libraries, of the standard library and of
+  `app/` when it is built: the container writes none (`PYTHONDONTWRITEBYTECODE`)
+  and the base image ships none, so without it every conversion child spent
+  seconds compiling the standard library, beautifulsoup4 and markdownify before
+  it read the page.
 - Existing bundles get their text from a one-off backfill that runs in
   batches and keeps `updated_at`, which would otherwise reorder lists and
   change "modified since" feeds. The same pass scans them again, since a

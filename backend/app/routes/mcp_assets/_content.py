@@ -19,7 +19,7 @@ from app.config import Settings
 from app.errors import ApiError
 from app.html_bundle import is_allowed_path
 from app.models import Asset
-from app.services import documents, ocr
+from app.services import documents, html_pages, ocr, page_cache
 from app.services.versions import entry_path_at_version
 
 from ._shared import _MCP_FILE_KINDS
@@ -121,6 +121,18 @@ async def load_agent_text(
 
     if convert is None:
         return AgentText(text)
-    # Both parsers are pure Python and a file can be megabytes: the converter
-    # keeps them off the event loop, a page even out of this process.
-    return AgentText(await convert(text, settings), extra={"format": "markdown"})
+    # A page's Markdown is a function of its bytes: one already converted is
+    # not converted again, so no child process is started for it.
+    key = (
+        page_cache.cache_key(asset.id, version, target, blob)
+        if html_pages.is_html_path(target)
+        else None
+    )
+    markdown = None if key is None else await page_cache.get(key)
+    if markdown is None:
+        # Both parsers are pure Python and a file can be megabytes: the converter
+        # keeps them off the event loop, a page even out of this process.
+        markdown = await convert(text, settings)
+        if key is not None:
+            await page_cache.put(key, markdown)
+    return AgentText(markdown, extra={"format": "markdown"})
