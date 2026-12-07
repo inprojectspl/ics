@@ -145,6 +145,9 @@ async def create_html_bundle_json(
             size_bytes=total,
             tags=payload.tags,
             outline_status="stale",
+            # Set here, not by the column default at flush: the scan reads the
+            # `v1` tree, and nothing is sure to flush the row before it.
+            version=1,
         )
         session.add(asset)
         meta.apply(asset)
