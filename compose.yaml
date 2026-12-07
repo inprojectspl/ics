@@ -249,6 +249,13 @@ services:
     command: ["arq", "app.jobs.index_worker.IndexWorkerSettings"]
     environment:
       <<: [*worker-env, *semantic-env, *semantic-job-env]
+    # On `edge` like the backend: a gateway that runs in the proxy's network is
+    # reached by its service name, and Docker answers that name only inside the
+    # network. Elsewhere the lookup falls through to the host's DNS and its
+    # search domains.
+    networks:
+      - ics
+      - edge
 
   # Automatic Google Sheets syncs (ADR-0031, ADR-0032): an own queue, so a
   # burst of syncs never delays publications or notifications. Idle without

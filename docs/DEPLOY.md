@@ -307,7 +307,16 @@ job; the query mode comes with its own step.
 - **Endpoint.** Any server that speaks the OpenAI embeddings protocol: ICS
   posts to `{ICS_SEMANTIC_BASE_URL}/embeddings` with `Authorization: Bearer
   <key>`, so give the base URL the way an OpenAI SDK takes it (usually ending
-  in `/v1`). The backend needs outbound HTTPS to it. `ICS_SEMANTIC_MODEL` is
+  in `/v1`). `backend` and `index-worker` both reach it, over outbound HTTPS or,
+  for a gateway that runs as a container in the proxy's network
+  (`ICS_EDGE_NETWORK`), by its service name, for example
+  `http://litellm:4000/v1`. Both services are attached to that network, and
+  Docker resolves a service name only for containers in the same network:
+  anywhere else the lookup falls through to the host's DNS, where a `search`
+  domain can turn the bare name into a public address with the port closed.
+  After a deploy, `docker compose -p ics exec index-worker getent ahosts litellm`
+  must print the same address as the same command in `backend`.
+  `ICS_SEMANTIC_MODEL` is
   the model name that server expects and `ICS_SEMANTIC_DIMENSIONS` (768) is
   the vector length ICS asks for; changing either re-indexes every document.
   Keep `ICS_SEMANTIC_TASK_TYPES` on for models that take a document-or-query
