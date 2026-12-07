@@ -143,6 +143,12 @@ class Settings(BaseSettings):
     office_convert_max_chars: int = 5_000_000
     office_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
 
+    # HTML bundles (ADR-0036): the entry page becomes Markdown for search and
+    # for the read size, in a child process killed after the timeout. A page
+    # past either limit is stored without text.
+    html_convert_timeout_seconds: float = 60.0
+    html_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
+
     # S3-compatible storage, used when `storage_url` is `s3://<bucket>`. Credentials
     # stay out of the URL, which leaks into logs and traces (examples in .env.example).
     s3_endpoint_url: str = ""

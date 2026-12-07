@@ -173,3 +173,26 @@ async def test_actions_refuse_documents_outside_the_project_and_viewers(client, 
     r = await client.post(f"/api/projects/{project.slug}/hygiene/duplicates/dismiss", json=body)
     assert r.status_code == 404
     assert r.json()["code"] == "project_not_found"
+
+
+async def test_bundles_with_the_same_text_are_not_certain_duplicates(client, session):
+    """ADR-0036: equal page text does not prove equal bundles, because
+    scripts, data and images are outside it. They stay candidates by title."""
+    owner = await mk_user(session)
+    project = await _project(session, owner)
+    text = "The same entry page text"
+    a = await _doc(session, owner, project, "Sales dashboard", text)
+    b = await _doc(session, owner, project, "Churn overview", text)
+    c = await _doc(session, owner, project, "Sales dashboard 2", text)
+    for bundle in (a, b, c):
+        bundle.kind = "html_bundle"
+    # A note with the same text is no certain duplicate of a bundle either.
+    await _doc(session, owner, project, "Meeting notes", text)
+    await session.commit()
+
+    await login_as(client, owner)
+    items, counters = await _pairs(client, project)
+    assert counters["duplicates"] == 1
+    (item,) = items
+    assert _pair_ids(item) == {str(a.id), str(c.id)}
+    assert item["certainty"] == "candidate"

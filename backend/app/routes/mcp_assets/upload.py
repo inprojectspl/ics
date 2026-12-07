@@ -20,7 +20,7 @@ from app.jobs.queue import enqueue
 from app.json_response import ORJSONResponse
 from app.models import Asset, AssetVersion, PublicationReceipt, ShareLink
 from app.routes.assets._create_metadata import request_summary_source
-from app.services import asset_metadata, publications, read_size, relation_extraction
+from app.services import asset_metadata, bundle_text, publications, relation_extraction
 from app.services import asset_security as asset_security_svc
 from app.services.notifications import events as notification_events
 from app.services.upload import BytesFile, stage_asset_files
@@ -160,8 +160,8 @@ async def create_html_bundle_json(
                 created_by=user.id,
             )
         )
-        await asset_security_svc.scan_and_apply(asset, settings, session, actor=user)
-        await read_size.refresh_read_tokens(asset, settings)
+        # Scan, search text and read size, from one conversion of the entry page.
+        await bundle_text.refresh(asset, settings, session, actor=user)
         await relation_extraction.extract_from_content(session, asset, settings, user.id)
         # A critical bundle gets no link until an admin approves it (as in multipart).
         blocked = asset_security_svc.publication_blocked(asset)

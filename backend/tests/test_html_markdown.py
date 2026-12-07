@@ -4,6 +4,8 @@ styles, comments) must disappear entirely."""
 
 from __future__ import annotations
 
+import re
+
 from app.html_markdown import html_to_markdown
 
 
@@ -130,3 +132,111 @@ def test_full_page_shape():
     assert md.startswith("[Home](/)") or md.startswith("# Report") or "# Report" in md
     assert "Report introduction." in md
     assert "| K |" in md
+
+
+def test_head_without_end_tag_keeps_the_body():
+    # `</head>` is optional in HTML; `html.parser` then nests the body in the
+    # head, and the head is removed as noise.
+    md = html_to_markdown(
+        "<html><head><title>head-title</title><meta charset='utf-8'>"
+        "<link rel='icon' href='icon.png'><style>.x{color:red}</style>"
+        "<body><h1>Report</h1><p>Body text.</p></body></html>"
+    )
+    assert md == "# Report\n\nBody text."
+
+
+def test_embedded_image_data_is_dropped_and_the_alt_text_kept():
+    data = "data:image/png;base64," + "QUJD" * 500
+    md = html_to_markdown(
+        f"<p>before<img alt='Sales chart' src='{data}'>after</p>"
+        f"<p><img src=' DATA:image/png;base64,QUJD'></p>"
+        "<p><img alt='logo' src='img/logo.png'></p>"
+    )
+    assert "before Sales chart after" in " ".join(md.split())
+    assert "![logo](img/logo.png)" in md
+    assert "base64" not in md and "QUJD" not in md
+
+
+def test_data_uri_links_keep_only_their_text():
+    md = html_to_markdown(
+        "<p><a href='data:text/plain;base64,QUJD'>download</a> and <a href='/x'>normal</a></p>"
+        "<video poster='data:image/png;base64,QUJD' src='clip.mp4'>clip</video>"
+    )
+    assert "download and [normal](/x)" in md
+    assert "[clip](clip.mp4)" in md
+    assert "QUJD" not in md
+
+
+def test_hidden_elements_are_dropped():
+    md = html_to_markdown(
+        "<p>seen</p>"
+        "<div hidden><p>by attribute</p></div>"
+        "<div style='color:red; display : none'><p>by style</p></div>"
+        "<span style='VISIBILITY:HIDDEN'>by visibility</span>"
+        "<p hidden='until-found'>findable</p>"
+        "<p style='display:block'>block</p>"
+    )
+    assert md == "seen\n\nfindable\n\nblock"
+
+
+def test_removed_element_without_end_tag_keeps_what_follows_it():
+    """`</p>`, `</li>`, `</tr>` and `</td>` are optional too. `html.parser`
+    nests what follows inside the unclosed element; removing a hidden one
+    must not take the rest of the page with it."""
+
+    def words(html: str) -> list[str]:
+        return re.findall(r"\w+", html_to_markdown(html))
+
+    assert words("<p hidden>gone<p>second<p>third") == ["second", "third"]
+    assert words("<ul><li>one<li hidden>gone<li>three</ul>") == ["one", "three"]
+    assert words("<table><tr><td>r1<tr hidden><td>gone<tr><td>r3</table>") == ["r1", "r3"]
+    assert words("<dl><dt hidden>gone<dd>definition</dl>") == ["definition"]
+    # A block inside inline markup ends the paragraph as well.
+    assert words("<p hidden>gone <b>gone<div>shown</div></b><p>next") == ["shown", "next"]
+
+
+def test_removed_element_takes_what_belongs_to_it():
+    def words(html: str) -> list[str]:
+        return re.findall(r"\w+", html_to_markdown(html))
+
+    # An item of a nested list is part of the hidden item, the next item is not.
+    assert words("<ul><li hidden>gone<ul><li>gone</li></ul><li>shown</ul>") == ["shown"]
+    # `</div>` is not optional: everything up to it is inside.
+    assert words("<div hidden><p>gone<p>gone</div><p>shown") == ["shown"]
+    assert words("<p hidden><button><div>gone</div></button><p>shown") == ["shown"]
+    # Head content of a page that never opens a body.
+    page = (
+        "<head><title>gone</title><noscript><img alt='gone' src='x.png'></noscript><h1>shown</h1>"
+    )
+    assert words(page) == ["shown"]
+
+
+def test_table_boundaries_end_what_a_cell_holds():
+    def words(html: str) -> list[str]:
+        return re.findall(r"[a-z]+", html_to_markdown(html))
+
+    page = "<table><tr><td>one<p hidden>gone<td>two<tr><td>three</table>"
+    assert words(page) == ["one", "two", "three"]
+    assert words("<table><thead hidden><tr><td>gone<tbody><tr><td>shown</table>") == ["shown"]
+    # A table inside the hidden item is the item's own.
+    assert words("<ul><li hidden><table><tr><td>gone</td></tr></table><li>shown</ul>") == ["shown"]
+
+
+def test_text_right_after_an_unclosed_head_is_kept():
+    assert html_to_markdown("<head><title>T</title>Intro words.<div>block</div>") == (
+        "Intro words.\n\nblock"
+    )
+
+
+def test_data_uri_after_any_whitespace_is_dropped():
+    md = html_to_markdown("<img alt='chart' src='" + " " * 40 + "data:image/png;base64,QUJD'>")
+    assert md == "chart"
+
+
+def test_page_that_hides_its_body_until_a_script_runs_keeps_its_text():
+    md = html_to_markdown("<body style='visibility:hidden'><p>shown later</p></body>")
+    assert md == "shown later"
+
+
+def test_nul_characters_are_dropped():
+    assert html_to_markdown("<p>a\x00b</p>") == "ab"

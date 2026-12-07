@@ -1,7 +1,7 @@
 """Duplicate suggestions in a project (hygiene list `duplicates`): `certain`
-pairs share `Asset.content_hash`, `candidate` pairs have similar titles
-(pg_trgm above 0.6) and the same doc type. Listing never writes; an edge
-appears only through `mark_duplicate`, like any manual relation.
+pairs share `Asset.content_hash` (HTML bundles excepted), `candidate` pairs
+have similar titles (pg_trgm above 0.6) and the same doc type. Listing never
+writes; an edge appears only through `mark_duplicate`, like any manual relation.
 """
 
 from __future__ import annotations
@@ -47,7 +47,10 @@ def _project_docs(project_id: Any):
             doc.title,
             doc.doc_type,
             func.lower(doc.title).label("title_lower"),
-            doc.content_hash,
+            # Equal page text does not prove equal bundles: scripts, data and
+            # images are outside it. A bundle is never a certain duplicate by
+            # the hash and stays a candidate by title (ADR-0036).
+            case((doc.kind != "html_bundle", doc.content_hash)).label("content_hash"),
         )
         .where(
             *asset_lifecycle.listed(model=doc),

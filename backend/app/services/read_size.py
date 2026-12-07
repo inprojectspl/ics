@@ -5,15 +5,13 @@ stored at every content write so listings report `estimated_tokens` cheaply.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Protocol
 
-from app.collections_io import MarkdownSources, decode_text, read_bytes_at_version
+from app.collections_io import MarkdownSources, read_bytes_at_version
 from app.config import Settings
-from app.html_markdown import html_to_markdown
 from app.models import Asset
 from app.pdf_markdown import with_title
-from app.services import documents
+from app.services import bundle_text, documents
 from app.token_estimate import tokens_for_chars, tokens_for_text
 
 # Kinds whose stored size is roughly their text: the fallback for rows
@@ -43,6 +41,10 @@ def estimated_tokens(asset: _Sized) -> int | None:
 async def _entry_text(
     asset: Asset, settings: Settings, sources: MarkdownSources | None
 ) -> str | None:
+    if asset.kind == "html_bundle":
+        # Converted in a child process. A write goes through
+        # `bundle_text.refresh`, which converts once for all its uses.
+        return await bundle_text.entry_markdown(asset, settings)
     entry = asset.entry_path or ("index.md" if asset.kind == "md_single" else None)
     if entry is None:
         return None
@@ -53,10 +55,6 @@ async def _entry_text(
         raw = await read_bytes_at_version(asset, asset.version, entry, settings)
     except FileNotFoundError:
         return None
-    if asset.kind == "html_bundle":
-        html = decode_text(raw)
-        # BeautifulSoup is pure Python; a page can be megabytes.
-        return None if html is None else await asyncio.to_thread(html_to_markdown, html)
     return raw.decode("utf-8", errors="replace")
 
 
