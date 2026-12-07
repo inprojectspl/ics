@@ -58,6 +58,19 @@ services:
         reservations:
           memory: 128m
 
+  index-worker:
+    image: ${ICS_IMAGE_REGISTRY}/backend:${IMAGE_TAG:-latest}
+    build: !reset null
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          # It converts the pages of HTML bundles as the backend does at a
+          # write, so it needs the memory of the backend, not of `arq-worker`.
+          memory: 1g
+        reservations:
+          memory: 256m
+
   ocr-worker:
     image: ${ICS_IMAGE_REGISTRY}/backend:${IMAGE_TAG:-latest}
     build: !reset null

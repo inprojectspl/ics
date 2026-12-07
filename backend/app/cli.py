@@ -6,13 +6,20 @@ Usage (inside container):
     python -m app.cli outbox-tail
     python -m app.cli relations-rescan [--kind html_bundle]
     python -m app.cli microapps-grant-reader
+    python -m app.cli semantic-init [--recreate]
+    python -m app.cli semantic-status
+    python -m app.cli semantic-reindex (--failed | --asset ID [--asset ID ...] | --all)
 """
 
 import argparse
 import asyncio
+import json
+import sys
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app import passwords
 from app.db import SessionLocal
@@ -99,6 +106,95 @@ async def relations_rescan(kinds: list[str] | None) -> None:
     )
 
 
+async def semantic_init(recreate: bool, engine: AsyncEngine | None = None) -> int:
+    """Create the vector table of the semantic index (ADR-0036, section 4):
+    idempotent, with the dimension of `ICS_SEMANTIC_DIMENSIONS`. The database
+    administrator creates the `vector` extension first; without it this says
+    what to do. Returns the exit code. `engine` defaults to the application's."""
+    from app.config import get_settings
+    from app.db import engine as app_engine
+    from app.services.search_index import indexer, vectors
+
+    dimensions = get_settings().semantic_dimensions
+    forgotten = 0
+    try:
+        async with (engine or app_engine).begin() as conn:
+            outcome = await vectors.ensure_vector_table(conn, dimensions, recreate=recreate)
+            if outcome != "unchanged":
+                # A table that was made (again) holds no vectors, so what is
+                # stored about the documents points at none: the job embeds them anew.
+                forgotten = await indexer.forget_stored_index(conn)
+    except vectors.VectorSetupError as exc:
+        print(f"semantic-init: {exc}", file=sys.stderr)
+        return 1
+    print(f"vector table {vectors.TABLE}: {outcome} ({dimensions} dimensions)")
+    if forgotten:
+        print(f"{forgotten} documents will be embedded again by the indexing job")
+    return 0
+
+
+async def semantic_status(engine: AsyncEngine | None = None) -> int:
+    """Print where the semantic index stands (ADR-0036, section 3): documents
+    per state, how many are due, why the failed ones failed, whether the job is
+    paused, whether the vector table fits. Counts and codes, never text."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.config import get_settings
+    from app.db import engine as app_engine
+    from app.redis_client import get_redis
+    from app.services.search_index import job
+
+    async with AsyncSession(engine or app_engine) as session:
+        report = await job.overview(session, get_settings(), get_redis())
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+async def semantic_reindex(
+    asset_ids: list[UUID] | None,
+    failed: bool,
+    engine: AsyncEngine | None = None,
+) -> int:
+    """Have documents indexed again (ADR-0036, section 3). `failed` ends the
+    wait of every failed document and keeps what it has stored. Otherwise the
+    given documents, or every document when `asset_ids` is None, forget their
+    chunks and vectors and are embedded from scratch: a switched-off document
+    stays off. The job picks them up on its next run."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.db import engine as app_engine
+    from app.db import uuid_in
+    from app.models import Asset
+    from app.services.search_index import indexer
+
+    factory = async_sessionmaker(engine or app_engine, expire_on_commit=False)
+    async with factory() as session:
+        if failed:
+            count = await indexer.retry_failed(session)
+        else:
+            ids = asset_ids
+            if ids is None:
+                ids = list(
+                    await session.scalars(select(Asset.id).where(Asset.deleted_at.is_(None)))
+                )
+            else:
+                known = set(await session.scalars(select(Asset.id).where(uuid_in(Asset.id, ids))))
+                if unknown := [str(asset_id) for asset_id in ids if asset_id not in known]:
+                    print(
+                        f"semantic-reindex: no such document: {', '.join(unknown)}", file=sys.stderr
+                    )
+                    return 1
+            count = 0
+            for start in range(0, len(ids), 500):
+                count += await indexer.request_reindex(session, ids[start : start + 500])
+                # One batch per transaction: the locks of a batch must not last
+                # for the whole of a large instance.
+                await session.commit()
+        await session.commit()
+    print(f"{count} documents will be indexed again")
+    return 0
+
+
 async def microapps_grant_reader() -> None:
     """Grants ICS_MICROAPPS_READER_ROLE read access to every provisioned app;
     new apps get it on publication."""
@@ -159,6 +255,28 @@ def main() -> None:
     )
     s_rescan.add_argument("--kind", action="append", default=None)
 
+    s_semantic = sub.add_parser(
+        "semantic-init",
+        help="create the vector table of the semantic index; the extension is the DBA's step",
+    )
+    s_semantic.add_argument(
+        "--recreate",
+        action="store_true",
+        help="drop the table when its dimension differs from ICS_SEMANTIC_DIMENSIONS",
+    )
+
+    sub.add_parser(
+        "semantic-status", help="where the semantic index stands: counts per state, due, failed"
+    )
+    s_reindex = sub.add_parser(
+        "semantic-reindex",
+        help="index documents again: the failed ones now, chosen ones or all from scratch",
+    )
+    which = s_reindex.add_mutually_exclusive_group(required=True)
+    which.add_argument("--failed", action="store_true", help="end the wait of failed documents")
+    which.add_argument("--asset", action="append", type=UUID, help="a document id, repeatable")
+    which.add_argument("--all", action="store_true", help="every document, from scratch")
+
     sub.add_parser("vapid-keygen", help="print a VAPID key pair for Web Push (ADR-0023)")
     sub.add_parser(
         "microapps-grant-reader", help="let ICS_MICROAPPS_READER_ROLE read every app's data"
@@ -177,6 +295,12 @@ def main() -> None:
         asyncio.run(relations_rescan(args.kind))
     elif args.cmd == "microapps-grant-reader":
         asyncio.run(microapps_grant_reader())
+    elif args.cmd == "semantic-init":
+        raise SystemExit(asyncio.run(semantic_init(args.recreate)))
+    elif args.cmd == "semantic-status":
+        raise SystemExit(asyncio.run(semantic_status()))
+    elif args.cmd == "semantic-reindex":
+        raise SystemExit(asyncio.run(semantic_reindex(args.asset, args.failed)))
     elif args.cmd == "vapid-keygen":
         from app.services.notifications.channels import vapid
 

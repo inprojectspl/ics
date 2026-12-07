@@ -130,6 +130,8 @@ AuditAction = Literal[
     "asset_metadata_updated",
     "asset_reviewed",
     "asset_ocr_requested",
+    "asset_semantic_index_disabled",
+    "asset_semantic_index_enabled",
     "vault_file_added",
     "vault_file_deleted",
     "vault_file_moved",

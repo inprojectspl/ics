@@ -480,6 +480,8 @@
   "auditAction.asset_renamed": "Zmieniono nazwę dokumentu",
   "auditAction.asset_reviewed": "Potwierdzono aktualność",
   "auditAction.asset_rolled_back": "Przywrócono starszą wersję",
+  "auditAction.asset_semantic_index_disabled": "Wyłączono z wyszukiwania semantycznego",
+  "auditAction.asset_semantic_index_enabled": "Włączono do wyszukiwania semantycznego",
   "auditAction.asset_share_granted": "Udostępniono dokument użytkownikowi",
   "auditAction.asset_share_revoked": "Cofnięto udostępnienie użytkownikowi",
   "auditAction.asset_tags_set": "Zmieniono tagi",

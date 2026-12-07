@@ -152,12 +152,25 @@ class Settings(BaseSettings):
     # limit is stored without text), `html_read_timeout_seconds` for a read
     # (the read then fails). At most `html_convert_max_parallel` run at once
     # per API process, so a burst of pages cannot take all the memory; the
-    # others wait up to `html_convert_queue_seconds` for a free place.
+    # others wait up to `html_convert_queue_seconds` for a free place. A
+    # conversion of a whole bundle (below) takes one of those places too.
     html_convert_timeout_seconds: float = 60.0
     html_read_timeout_seconds: float = 20.0
     html_convert_memory_bytes: int = 2 * 1024 * 1024 * 1024
     html_convert_max_parallel: int = 2
     html_convert_queue_seconds: float = 20.0
+    # The word-index text of a whole bundle (every page, `.md` and `.txt`):
+    # all pages go through ONE child process, so a bundle of hundreds of pages
+    # costs one start-up. `max_input_bytes` bounds what is read and converted
+    # (larger files are skipped, in listing order; the entry page is always
+    # read), `timeout_seconds` is the budget of the whole conversion (pages
+    # after it stay out), `page_timeout_seconds` bounds one page (the entry
+    # page gets `html_convert_timeout_seconds`), and `max_chars` caps the
+    # stored text of the bundle (the entry page first, then the rest).
+    html_bundle_text_max_chars: int = 1_000_000
+    html_bundle_text_max_input_bytes: int = 16 * 1024 * 1024
+    html_bundle_text_timeout_seconds: float = 60.0
+    html_bundle_page_timeout_seconds: float = 30.0
 
     # S3-compatible storage, used when `storage_url` is `s3://<bucket>`. Credentials
     # stay out of the URL, which leaks into logs and traces (examples in .env.example).
@@ -234,6 +247,28 @@ class Settings(BaseSettings):
     # quota: tokens per minute and per UTC day (0 = no cap).
     semantic_tokens_per_minute: NonNegativeInt = 20_000
     semantic_daily_tokens: NonNegativeInt = 0
+    # The index job (ADR-0036, section 3), which runs in its own worker. A claim
+    # on a document lasts `lease_seconds` and is renewed while the job works. A
+    # failed attempt waits `retry_base_seconds`, doubling per failure up to
+    # `retry_max_seconds`: nothing stays failed for good. A rate limit or a
+    # spent budget pauses the whole job for `pause_seconds`. One run of the job
+    # works for at most `sweep_seconds` (a cron starts the next each minute) and
+    # then finishes the document in hand; Arq stops a run that is still going
+    # after `run_timeout_seconds`, which a large document behind a tight token
+    # budget can take (its claim runs out and the document starts over).
+    semantic_lease_seconds: int = Field(300, ge=1)
+    semantic_retry_base_seconds: int = Field(60, ge=1)
+    semantic_retry_max_seconds: int = Field(21_600, ge=1)
+    semantic_pause_seconds: int = Field(120, ge=1)
+    semantic_sweep_seconds: int = Field(240, ge=1)
+    semantic_run_timeout_seconds: int = Field(7_200, ge=60)
+    # The most tokens of one document that are embedded: its card, then its
+    # chunks in order up to this many tokens. The rest of a larger document is
+    # not searched by meaning (the word search still has all of it): embedding
+    # millions of tokens takes hours under the token budget and would hold the
+    # job on one document.
+    semantic_max_document_tokens: int = Field(400_000, ge=1)
+    semantic_queue_name: str = "ics:semantic"
 
     # Micro-applications (PoC). The shared Node.js broker serves every app on
     # its own origin `<scheme>://<name>.<app_host_suffix>`, `name` being a random

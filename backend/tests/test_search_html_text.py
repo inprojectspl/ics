@@ -222,7 +222,11 @@ async def test_conversion_past_its_memory_limit_gives_no_text():
 async def test_page_past_a_limit_is_saved_without_text(client, session, fs_storage, monkeypatch):
     """The write itself never fails on the conversion: the bundle is saved
     and found by its title, summary and tags only."""
-    monkeypatch.setattr(get_settings(), "html_convert_timeout_seconds", 0.001)
+
+    async def past_the_limit(module, args, data, timeout):
+        raise TimeoutError
+
+    monkeypatch.setattr(bundle_text, "run_child", past_the_limit)
     await _login(client, session)
     word = _word("lostword")
 
@@ -296,8 +300,9 @@ async def test_page_with_a_nul_character_is_saved_on_every_write_path(client, se
 
 
 @pytest.mark.asyncio
-async def test_entry_file_that_is_not_a_page_gives_no_text(client, session, fs_storage):
-    """The JSON upload accepts any file as the entry; a script is not page text."""
+async def test_entry_file_that_is_not_a_page_has_no_text_of_its_own(client, session, fs_storage):
+    """The JSON upload accepts any file as the entry; a script is not page
+    text, but the other pages of the bundle are."""
     await _login(client, session)
     r = await client.post(
         "/api/assets/html-json",
@@ -311,7 +316,10 @@ async def test_entry_file_that_is_not_a_page_gives_no_text(client, session, fs_s
         },
     )
     assert r.status_code == 201, r.text
-    assert (await _stored(session, r.json()["slug"])).search_content is None
+    stored = await _stored(session, r.json()["slug"])
+    assert stored.search_content == "x"
+    # The default read is the entry file: it has no page text to size.
+    assert stored.read_tokens is None
 
 
 @pytest.mark.asyncio

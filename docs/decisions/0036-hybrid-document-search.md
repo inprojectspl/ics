@@ -68,30 +68,59 @@ Until each step below ships, the code follows ADR-0026.
 ### 1. Text of HTML bundles in the word index
 
 - `search_content` of an `html_bundle` is its pages converted to Markdown
-  (`html_to_markdown`): first the entry page, then every `.html` and `.htm`
-  page and the `.md` and `.txt` files of the bundle. Micro-applications stay
+  (`html_to_markdown`): first the entry page, then every other `.html` and
+  `.htm` page and the `.md` and `.txt` files of the bundle, in listing order.
+  Data files (`.csv`, `.json`) are not text. Micro-applications stay
   metadata-only.
 - The text is computed on every write, by the two creation routes as well as
   `commit_new_version`, from the conversion `read_size` already does.
 - Converting uploaded HTML follows the rule for untrusted files: a child
   process with a time and a memory limit (`app/child_process.py`), not a
-  thread inside the row lock. So does a `format=markdown` read of a page
-  (`services/html_pages.py`), with a shorter time limit: a page past a limit,
-  or nested too deep, fails the read with `markdown_conversion_limit` instead
-  of holding a thread of the API. At most `html_convert_max_parallel` pages
-  convert at once per API process, writes and reads alike, because every
-  child may take up to its memory limit. A conversion that finds no free
-  place in time gives up: a write stores no text, a read answers
-  `markdown_conversion_busy`.
+  thread inside the row lock. All pages of a bundle go through one child, so
+  hundreds of pages cost one start-up: the whole run has a budget (60 seconds),
+  a page has its own limit (30 seconds, the entry page keeps the 60 seconds it
+  had as a single page) and a page that fails or runs long gives no text
+  without costing the others (only a child that dies loses the whole run). At
+  most 16 MiB of files are read and converted; a file that does not fit is
+  left out and a smaller one after it still counts, except the entry page,
+  which always counts. Putting the texts together has a budget of its own
+  (15 seconds), after which it keeps what it has. So does a `format=markdown`
+  read of a single page (`services/html_pages.py`), with a shorter time limit:
+  a page past a limit, or nested too deep, fails the read with
+  `markdown_conversion_limit` instead of holding a thread of the API. At most
+  `html_convert_max_parallel` conversions run at once per API process, writes
+  of a page or of a whole bundle and reads alike, because every child may take
+  up to its memory limit. A conversion that finds no free place in time gives
+  up: a write stores no text, a read answers `markdown_conversion_busy`. A
+  conversion of a whole bundle takes one place for up to a minute, so two of
+  them at once make single-page reads wait for a place as long as the queue
+  limit. Every
+  child also returns the text its pages hide from their readers; it is no part
+  of the stored text, but the advisory scan reads it under its own rule.
 - The text holds no embedded image data and no hidden elements: today's
   conversion keeps an `<img>` with a `data:` URI as megabytes of base64. A
-  block repeated on many pages (navigation, a footer) is kept once. File
-  names mark boundaries for citations; they are not searchable words.
-- What the conversion drops stays unsearchable: text that a page's scripts
-  render, and labels inside inline SVG.
-- Length: the whole text is stored, as for every other kind; words past the
-  1 MiB vector limit are not candidates (migration 0054). A lower cap for
-  bundles is a setting, chosen from the coverage measurement.
+  block repeated on many pages (navigation, a footer) is kept once: a block
+  is a paragraph, and the lines of a list count one by one, so a menu that
+  marks the current page still counts as one menu; the entry page is kept as
+  it is. No file name is added to the text, so no bundle matches "index" and
+  "html" for its file names. The stored text has no file boundaries; the
+  semantic chunker reads the files itself (`search_index.sources`), so a
+  chunk's locator opens in the file it came from.
+- What the conversion drops stays unsearchable: labels inside inline SVG and
+  text that a page's scripts render. The second is decided (study #2976,
+  2026-12-02): ICS runs no browser on the server and indexes only the text
+  that is in the stored files, because text that a script adds is not
+  guaranteed to be the same on every run (dates, random or remote data, the
+  state of the page). An author who wants such text found puts it in the page
+  itself or in a `.md` or `.txt` file of the bundle.
+- Length: the text of a bundle is capped at `ICS_HTML_BUNDLE_TEXT_MAX_CHARS`
+  (1,000,000 characters), the entry page first. In the coverage measurement 2
+  of the 123 bundles are longer before repeated blocks are removed (one has
+  1.03 million characters, the longest 13.5 million in 30 pages; the longest
+  entry page alone has 0.95 million): a text past the cap is cut, and a word
+  only on a page that is cut off does not find the bundle. Words past the 1
+  MiB vector limit are not candidates (migration 0054) whatever the cap, so a
+  higher cap buys little for the word channel.
 - Duplicates: `content_hash` is generated from `search_content` and drives
   the "certain duplicate" suggestion. Equal converted text does not prove
   equal bundles, because scripts, data and images are outside it. Bundles
@@ -148,6 +177,66 @@ the document is picked up again. A failed attempt sets a next attempt time
 with a growing delay; nothing stays failed for good. Purging a document or an
 account removes state, chunks and vectors by foreign-key cascade.
 
+**The job.** It runs in its own Arq worker (`index-worker`, own queue), the
+only worker besides the backend that holds the key, and a cron starts a run
+each minute. A run takes the documents that are due (no state row, a row that
+differs from the live document, a row waiting for a retry that is over, a row
+whose lease ran out) newest first, and works on them one at a time for up to a
+few minutes. Two runs, in one container or two, meet only at the claim of a
+document: a claim is an upsert of the state row with a random token and a
+lease that a heartbeat renews, every later write is guarded by that token, and
+the token is cleared when the claim ends, so a process that outlived its lease
+finds its token gone and writes nothing. The write transaction takes the
+document row first (a key-share lock: it waits for a writer of a new version
+or a purge), then the state row, then the chunks, the order every other writer
+of these rows uses. A writer of a new version in turn waits for this
+transaction, which is short, because a lock timeout bounds how long it waits
+for the state row. No connection is held while the files are read or the
+provider is called, and a claim that is lost meanwhile (a manager switched the
+document off, another process took it) stops the call within about 15 seconds,
+so a document that is switched off is not sent on to the provider. Vectors of a chunk whose text
+the document already has stored under the same profile are reused, and
+identical chunk texts are embedded once, so an edit pays for the chunks that
+changed and a rename or a tag change for the card only. A result dropped
+because the document changed meanwhile is paid for and lost: the cost is one
+document's embedding, and only on an edit during indexing.
+
+*Very large documents.* Production data has one bundle of about 3.8 million
+tokens, half of all the text in the instance, which at the default 20,000
+tokens a minute needs three to four hours and would hold the job (and the
+shared budget) on one document, starting over each time the run is stopped. A
+limit on the tokens embedded per document (`ICS_SEMANTIC_MAX_DOCUMENT_TOKENS`,
+400,000, 25 to 40 minutes at that rate: the provider asks for the tokens of 16
+chunks at a time, so a minute often fits one request) keeps the card and the
+chunks from the start of the document up to it; the rest is found by words only. In the
+measured corpus exactly one document is over it. An edit past the limit is
+free, because the chunks, and so the stored vectors, are the same.
+
+*Pauses and failures.* A rate limit or a spent budget (`embedding_rate_limited`,
+`embedding_budget_minute`, `embedding_budget_day`) pauses every run for the
+wait the provider or the budget named, at least `ICS_SEMANTIC_PAUSE_SECONDS`
+and at most the longest retry delay, through a Redis key every worker
+honours, and gives the document back without an attempt. Any other failure
+is a counted attempt with a stable code (`embedding_*`, `source_unreadable`,
+`conversion_unavailable`, `write_failed`, `index_failed`) and a retry after 60 seconds doubling to 6
+hours. The key refused, the gateway down or a wrong answer, three times in a
+row, is a pause too: a backlog is not failed document by document. The state
+row and the log carry codes, never a word of a document or of the provider.
+Without the vector table (or with another dimension) a run claims nothing and
+says so.
+
+*Control.* A document's managers leave it out of the index and take it back
+(`PUT /api/assets/{id}/semantic-index`, audited): the chunks and vectors go with
+the switch, the document stays in the word channel, and the job never claims
+it. Operators read the state with `python -m app.cli semantic-status` or
+`GET /api/admin/semantic-index` (counts and codes), end the wait of failed
+documents or re-embed chosen ones from scratch with `semantic-reindex`.
+Known limit: the token limit per document must stay under what the budget can
+embed within the run timeout, or such a document starts over each time. The
+same overview is at `GET /health/semantic-index` for monitoring inside the
+network (no login, like `/health/jobs`; the example proxy configuration does
+not publish it).
+
 **Access.** Permissions, archive, trash and the hold on a document that
 waits for an administrator are evaluated at query time against live rows,
 with the predicate the word channel uses (`visible_assets_filter`). They are
@@ -185,7 +274,9 @@ background.
 
 Ordinary migrations add the state and chunk tables, which use no vector type.
 The vector table is created by an idempotent command run when the feature is
-switched on, with the configured dimension. `CREATE EXTENSION vector` is the
+switched on, with the configured dimension (`python -m app.cli semantic-init`;
+another dimension is refused until `--recreate` drops the table, and the
+migration comparison leaves the table out). `CREATE EXTENSION vector` is the
 database administrator's step: the application role is not expected to be a
 superuser and existing migrations create trusted extensions only. Without
 the extension ICS starts and works as before; with the feature enabled and
@@ -232,8 +323,6 @@ carry `pgvector`, so the semantic tests run everywhere.
   enter only as OCR text, which would extend
   [ADR-0021](0021-document-ocr.md) beyond PDF pages. That waits for the
   measurement of how much content images hold.
-- Text that a bundle's scripts render in the browser. ICS has no headless
-  browser; a study decides whether it is worth one.
 - Polish stemming and synonyms (option 1): after the hybrid measurement shows
   what the semantic channel does not recover.
 

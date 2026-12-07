@@ -9,7 +9,7 @@ from app.collections_io import read_markdown_files
 from app.config import Settings
 from app.models import Asset
 from app.pdf_markdown import TITLE_LINES
-from app.services import documents
+from app.services import bundle_text, documents
 from app.services.search_index.chunker import Card, Chunk, Source, build_chunks
 
 
@@ -28,9 +28,18 @@ async def load_sources(
         body = await documents.body_markdown(asset, asset.version, settings)
         paged = documents.document_type(asset.kind).paged
         return [Source(body, line_offset=TITLE_LINES, paged=paged)]
-    if asset.kind == "html_bundle" and search_content and asset.entry_path:
-        # The Markdown of the entry page, which `format=markdown` returns.
-        return [Source(search_content, path=asset.entry_path, format="markdown")]
+    if asset.kind == "html_bundle":
+        if not search_content:
+            return []
+        # Every page and text file as its own read serves it (a page as the
+        # Markdown that `format=markdown` returns): the stored text has no
+        # file boundaries, and a chunk's lines open in the file it came from.
+        pages = await bundle_text.page_texts(asset, settings, strict=True)
+        return [
+            Source(p.text, path=p.path, format="markdown" if p.converted else None)
+            for p in pages
+            if p.text.strip()
+        ]
     # A micro-application has data, not text: its card only.
     return []
 

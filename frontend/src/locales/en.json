@@ -450,6 +450,8 @@
   "auditAction.asset_renamed": "Document renamed",
   "auditAction.asset_reviewed": "Marked as current",
   "auditAction.asset_rolled_back": "Older version restored",
+  "auditAction.asset_semantic_index_disabled": "Left out of semantic search",
+  "auditAction.asset_semantic_index_enabled": "Included in semantic search",
   "auditAction.asset_share_granted": "Document shared with a person",
   "auditAction.asset_share_revoked": "Person's access revoked",
   "auditAction.asset_tags_set": "Tags changed",

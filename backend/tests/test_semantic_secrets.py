@@ -1,6 +1,6 @@
 """Where the embedding key may and may not go (ADR-0036): never to a child process that parses
-uploads, never to a compose service other than `backend`; and every setting of the provider layer
-is described for the people who deploy ICS."""
+uploads, never to a compose service other than `backend` and the indexing job; and every setting of
+the provider layer and of the job is described for the people who deploy ICS."""
 
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from app.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILES = sorted(ROOT.glob("compose*.yaml"))
-# Services that may hold the key. The indexing job gets its own service later and joins them.
-KEY_HOLDERS = {"backend"}
+# Services that may hold the key: the backend, which embeds queries, and the indexing job, which has
+# a service of its own so that no other worker's environment carries it.
+KEY_HOLDERS = {"backend", "index-worker"}
 # The settings of the provider layer: each is described in `.env.example` and `docs/DEPLOY.md` and
 # passed to the backend by `compose.yaml`. Other `semantic_*` settings (the chunker's, say) are
 # described where they are added.
@@ -31,6 +32,17 @@ PROVIDER_SETTINGS = (
     "ICS_SEMANTIC_TASK_TYPES",
     "ICS_SEMANTIC_TOKENS_PER_MINUTE",
     "ICS_SEMANTIC_DAILY_TOKENS",
+)
+# How the indexing job paces and retries itself: described like the provider's, and passed to the
+# job's service alone.
+JOB_SETTINGS = (
+    "ICS_SEMANTIC_LEASE_SECONDS",
+    "ICS_SEMANTIC_RETRY_BASE_SECONDS",
+    "ICS_SEMANTIC_RETRY_MAX_SECONDS",
+    "ICS_SEMANTIC_PAUSE_SECONDS",
+    "ICS_SEMANTIC_SWEEP_SECONDS",
+    "ICS_SEMANTIC_RUN_TIMEOUT_SECONDS",
+    "ICS_SEMANTIC_MAX_DOCUMENT_TOKENS",
 )
 
 
@@ -157,7 +169,7 @@ def test_compose_files_exist_to_review():
 
 
 @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda path: path.name)
-def test_only_the_backend_receives_the_embedding_key(path):
+def test_only_the_backend_and_the_index_job_receive_the_embedding_key(path):
     compose = _load(path.read_text())
 
     assert _leaks(compose, KEY_HOLDERS) == [], (
@@ -165,6 +177,24 @@ def test_only_the_backend_receives_the_embedding_key(path):
         "variable or a whole env file. `ocr-worker` and `sheets-worker` copy `arq-worker`, so a "
         "variable added to the worker block reaches them too."
     )
+
+
+def test_the_index_job_runs_in_a_service_of_its_own_that_holds_the_key():
+    services = _load((ROOT / "compose.yaml").read_text())["services"]
+    job = services["index-worker"]
+
+    assert job["command"] == ["arq", "app.jobs.index_worker.IndexWorkerSettings"]
+    assert {"ICS_SEMANTIC_API_KEY", "ICS_SEMANTIC_ENABLED", "ICS_DATABASE_URL"} <= _env_names(job)
+    # No other worker runs it, and none of them holds the key.
+    others = [
+        name
+        for name, service in services.items()
+        if name.endswith("worker") and name != "index-worker"
+    ]
+    assert others and all(
+        "ICS_SEMANTIC_API_KEY" not in _env_names(services[name]) for name in others
+    )
+    assert all(services[name]["command"] != job["command"] for name in others)
 
 
 # ---------- documentation ----------
@@ -185,5 +215,26 @@ def test_every_setting_of_the_provider_layer_is_described_for_operators_and_pass
             missing.append(f"{var} in docs/DEPLOY.md")
         if var not in backend_env:
             missing.append(f"{var} in the backend service of compose.yaml")
+
+    assert missing == []
+
+
+def test_every_setting_of_the_index_job_is_described_and_passed_to_its_service_only():
+    env_example = (ROOT / ".env.example").read_text()
+    deploy = (ROOT / "docs" / "DEPLOY.md").read_text()
+    services = _load((ROOT / "compose.yaml").read_text())["services"]
+
+    missing = []
+    for var in JOB_SETTINGS:
+        if var.removeprefix("ICS_").lower() not in Settings.model_fields:
+            missing.append(f"{var} is not a setting")
+        if not re.search(rf"^#?\s*{var}=", env_example, re.MULTILINE):
+            missing.append(f"{var} in .env.example")
+        if var not in deploy:
+            missing.append(f"{var} in docs/DEPLOY.md")
+        if var not in _env_names(services["index-worker"]):
+            missing.append(f"{var} in the index-worker service of compose.yaml")
+        if var in _env_names(services["backend"]):
+            missing.append(f"{var} should not reach the backend service")
 
     assert missing == []

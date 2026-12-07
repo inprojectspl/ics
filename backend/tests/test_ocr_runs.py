@@ -12,6 +12,8 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import Settings, get_settings
@@ -51,6 +53,16 @@ class FakeProvider:
         for number in pages:
             await on_page(number, self.texts.get(number, f"scanned words page {number}"))
         return "fake 1.0"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _no_run_left_by_another_test(session):
+    """The sweeper looks at every run in the database. A scan that a test in
+    another module uploaded (its job never ran) counts as lost two minutes
+    later, and in a long pipeline the sweeper would count it next to the run a
+    test here made on purpose."""
+    await session.execute(delete(DocumentOcr))
+    await session.commit()
 
 
 @pytest.fixture

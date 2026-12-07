@@ -15,6 +15,7 @@ from . import (  # noqa: F401
     publications,
     search,
     security,
+    semantic_index,
     upload,
 )
 from ._router import router
