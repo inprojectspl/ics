@@ -429,6 +429,37 @@ returned to read-only roles.
   before it is set (`docs/DEPLOY.md`), and again whenever the model or the
   dimension changes. Hybrid mode stays opt-in per request: `ics-mcp` offers it
   as the `mode` of `ics_assets_search`, and the default stays `keyword`.
+- The size correction, `ICS_SEMANTIC_SIZE_PENALTY`, is off by default (0). A
+  document is judged by its nearest chunk, and the best of many chunks is
+  nearer to any question than the best of few, whatever the document is about.
+  On the production index of 8 December 2026 (211 documents, the model and
+  dimension above) the 13 documents with more than 230 chunks, 6% of the
+  corpus, took 34% of the places in the first ten of the channel for the 161
+  questions and 13 of the 30 first places for the questions that nothing
+  answers. In a sample of 20 questions where such a document stood above the
+  right one, its passage answered the question in 4 and in part in 3. On the
+  pilot index the distance of a document's nearest chunk falls by 0.032 for
+  every tenfold number of chunks, by 0.031 for the questions nothing answers.
+  With the setting the channel orders documents by the distance plus the
+  penalty times log10 of the number of chunks the document has in the index:
+  nothing for one chunk, twice the penalty for a hundred. The cap and the
+  `distance` of a passage stay the raw distance. Simulated on the lists read
+  from production (the fusion rebuilt offline gives the served first ten for
+  every question; the numbers of chunks are estimated from the sizes of the
+  documents):
+  - 0.010 puts the right document in the first ten of the fused result for 9
+    more of the 161 questions and loses none; the large documents' share of
+    those places falls from 36% to 21%, and the 8 questions that a large
+    document answers keep it in the first ten.
+  - 0.015 gains 12 and loses none; 0.020 gains 12 and loses 2, and 2 of the 8
+    lose their large document; 0.030 is worse again.
+  - Judging a document by the mean of its nearest few chunks instead of the
+    nearest one was worse than no correction on the pilot (133 questions with
+    the right document in the first ten, then 131 and 130).
+
+  Like the cap, a value holds for one model and dimension only, so the code
+  ships none; 0.010 is the cautious one for the profile above, and it is
+  measured again on the served index after it is set.
 
 Changing the default mode and adding the mode to the web app are separate
 decisions after measurement.

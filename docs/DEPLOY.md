@@ -477,7 +477,16 @@ job; the query mode comes with its own step.
   nothing answers (0.27 to 0.42) overlap, and a cap of 0.35 or less loses
   right documents (15 of 161 at 0.35). Check the value on the index you serve
   before you set it (the gain shrinks as the corpus grows), and again whenever
-  the model or the dimension changes; the figures are in ADR-0036. The scan is
+  the model or the dimension changes; the figures are in ADR-0036.
+  `ICS_SEMANTIC_SIZE_PENALTY` (0, off) corrects the order of the semantic list
+  for the size of a document: a document with hundreds of chunks is likelier to
+  have one near any question, so it comes first more often than its text earns.
+  With a value above 0 the list is ordered by the distance plus the value times
+  log10 of the document's number of chunks; the cap above and the `distance` in
+  the answer stay the raw distance. For `gemini-embedding-001` at 768 dimensions
+  0.010 is the cautious value (in a simulation on 161 questions it gained 9
+  right documents in the first ten and lost none; 0.020 began to lose), and like
+  the cap it holds for one model and dimension only (ADR-0036). The scan is
   exact, and its time is proportional to
   the chunks of the documents the caller may see. **Measured** on synthetic
   documents of 10 chunks, 768 dimensions, PostgreSQL 18 with pgvector 0.8 on a
