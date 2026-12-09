@@ -23,11 +23,13 @@ How to install ics-mcp, connect your client and what to ask is covered in the [i
 
 ## Search by meaning
 
-An agent can search in two ways. The default is the same word search as the document list. When the ICS administrator has switched on search by meaning ([Deploying ICS, step 8](../DEPLOY.md#step-8-semantic-search-optional)), an agent can also ask a question in its own words, for example "how do we roll back a release", and find a document that answers it with other words. Results then combine both searches: a document you name by its title, or an exact identifier or quoted phrase, stays on top, and each hit can carry the passage that matched.
+An agent can search in two ways: by words, as the document list does, and by meaning. When the ICS administrator has switched on search by meaning ([Deploying ICS, step 8](../DEPLOY.md#step-8-semantic-search-optional)), an agent can ask a question in its own words, for example "how do we roll back a release", and find a document that answers it with other words. Results then combine both searches: a document you name by its title, or an exact identifier or quoted phrase, stays on top, and each hit can carry the passage that matched. `ics-mcp` 0.3.0 and later search this way by default; the agent switches to words alone when it needs every document that contains a word.
+
+Each hit says which search found it: by words, by meaning or by both. Search by meaning always returns the nearest documents, even when nothing in ICS is about the question, so a hit found by meaning alone is a lead, not an answer, until its passage confirms it. A passage also carries its distance from the question; smaller is nearer.
 
 Search by meaning shows the agent only documents you can open, as the word search does. If it is unavailable for a moment, the agent gets the word results.
 
-The text of the documents and the questions goes to the model provider the administrator configured; who can see a document does not. If a document should never go there, the people who manage it can leave it out of search by meaning through the API (`PUT /api/assets/{id}/semantic-index`). Its chunks are deleted, word search still finds it, and both changes appear in the audit log as **Left out of semantic search** and **Included in semantic search**.
+The text of the documents and the questions goes to the model provider the administrator configured; who can see a document does not. If a document should never go there, the people who manage it can leave it out of search by meaning: ask the agent (`ics_asset_set_semantic_index` in `ics-mcp` 0.3.0 and later) or use the API (`PUT /api/assets/{id}/semantic-index`). Its chunks are deleted, word search still finds it, and both changes appear in the audit log as **Left out of semantic search** and **Included in semantic search**.
 
 ## Approve an agent's access
 
