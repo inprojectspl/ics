@@ -201,6 +201,21 @@ async def test_a_hit_found_by_words_and_by_meaning_comes_first(client, owner, hy
 
 
 @pytest.mark.asyncio
+async def test_a_hit_found_by_meaning_alone_has_no_snippet_beside_a_word_hit(client, owner, hybrid):
+    by_words = await _note(client, *INVOICES)
+    by_meaning = await _note(client, *HOLIDAYS)
+    await hybrid.run()
+    hybrid.provider.query_as = "faktury rachunki zatwierdzana"
+
+    items = {item["id"]: item for item in (await _hybrid(client, "faktury"))["items"]}
+
+    # One page holds both. The word hit keeps its snippet; the other gets none,
+    # not the start of its text, which marks no word of the question.
+    assert "<em>" in items[str(by_words)]["snippets"][0]["text"]
+    assert items[str(by_meaning)]["passages"] and items[str(by_meaning)]["snippets"] == []
+
+
+@pytest.mark.asyncio
 async def test_a_query_that_is_an_exact_title_keeps_the_word_result_first(client, owner, hybrid):
     named = await _note(client, "Procedura zakupowa", PARKING[1])
     by_words = await _note(

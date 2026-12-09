@@ -23,7 +23,7 @@ from uuid import UUID
 
 import structlog
 from redis.exceptions import RedisError
-from sqlalchemy import Float, Integer, Row, Text, Uuid, column, literal, select, values
+from sqlalchemy import Float, Integer, Row, Text, Uuid, case, column, literal, select, values
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -162,7 +162,11 @@ async def _page_rows(
         snippets_of, snippet_cols = snippet_columns(
             words, req.q, query_expression(req.q, req.match)
         )
-        stmt = stmt.add_columns(*snippet_cols).outerjoin(
+        snippet, start = snippet_cols
+        # Only for a row the join found: for any other the snippet would fall
+        # back to a headline over the whole text of the document.
+        snippet = case((snippets_of.c.id.is_not(None), snippet), else_=None).label("snippet")
+        stmt = stmt.add_columns(snippet, start).outerjoin(
             snippets_of, snippets_of.c.id == listed.c.id
         )
     else:
