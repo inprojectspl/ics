@@ -228,6 +228,18 @@ def _distance(query: Sequence[float]) -> ColumnElement[float]:
     )
 
 
+def _rank(row: Any, penalty: float) -> ColumnElement[float]:
+    """What the list is ordered by: the distance of the document's best chunk,
+    plus the size correction when one is set. The best of many chunks is nearer
+    to any question than the best of few, whatever the document is about, so
+    the correction grows with the logarithm of the number of chunks: nothing
+    for a document of one chunk, twice the penalty for one of a hundred."""
+    distance: ColumnElement[float] = row.c.distance
+    if penalty <= 0:
+        return distance
+    return distance + penalty * func.log10(cast(row.c.chunks, Float))
+
+
 def nearest_statement(
     user: User,
     query: Sequence[float],
@@ -236,20 +248,33 @@ def nearest_statement(
 ) -> Select[Any]:
     """The statement of `nearest_documents`."""
     profile = current_profile(settings)
+    penalty = settings.semantic_size_penalty
+    columns: list[ColumnElement[Any]] = [
+        AssetChunk.asset_id.label("asset_id"),
+        AssetChunk.id.label("chunk_id"),
+        Asset.kind.label("kind"),
+        Asset.version.label("version"),
+        Asset.entry_path.label("entry_path"),
+        _distance(query).label("distance"),
+    ]
+    if penalty > 0:
+        # The chunks of the document that are in the index, for `_rank`. Without
+        # a penalty the statement is the one it was before the setting existed.
+        columns.append(func.count().over(partition_by=AssetChunk.asset_id).label("chunks"))
     scored = (
-        select(
-            AssetChunk.asset_id.label("asset_id"),
-            AssetChunk.id.label("chunk_id"),
-            Asset.kind.label("kind"),
-            Asset.version.label("version"),
-            Asset.entry_path.label("entry_path"),
-            _distance(query).label("distance"),
-        )
+        select(*columns)
         .select_from(AssetChunk)
         .join(EMBEDDINGS, EMBEDDINGS.c.chunk_id == AssetChunk.id)
         .join(Asset, Asset.id == AssetChunk.asset_id)
         .join(AssetIndexState, AssetIndexState.asset_id == Asset.id)
-        .where(EMBEDDINGS.c.profile == profile.key, is_current(profile), *scope)
+        # An ordinal below 0 is a vector kept from an unfinished run (`partial`),
+        # not a chunk of the indexed version.
+        .where(
+            EMBEDDINGS.c.profile == profile.key,
+            AssetChunk.ordinal >= 0,
+            is_current(profile),
+            *scope,
+        )
         .cte("scored")
     )
     # One row per document first, then the list: otherwise the chunks of one
@@ -262,10 +287,12 @@ def nearest_statement(
         .cte("best")
     )
     nearest = select(best)
+    # The cap is about the passage, so it reads the raw distance, as the
+    # `distance` of the answer does; only the order takes the size into account.
     if settings.semantic_max_distance > 0:
         nearest = nearest.where(best.c.distance <= settings.semantic_max_distance)
     top = (
-        nearest.order_by(best.c.distance, best.c.asset_id)
+        nearest.order_by(_rank(best, penalty), best.c.asset_id)
         .limit(settings.semantic_fusion_depth)
         .cte("top")
     )
@@ -286,7 +313,7 @@ def nearest_statement(
             graph_signals.rank_factor(user, top.c.asset_id).label("weight"),
         )
         .join_from(top, AssetChunk, AssetChunk.id == top.c.chunk_id)
-        .order_by(top.c.distance, top.c.asset_id)
+        .order_by(_rank(top, penalty), top.c.asset_id)
     )
 
 
@@ -299,7 +326,9 @@ async def nearest_documents(
 ) -> list[Candidate]:
     """The documents in `scope` nearest to `query`, nearest first, at most
     `semantic_fusion_depth`, each with its best chunk. A chunk farther than
-    `semantic_max_distance` (when set) is no match."""
+    `semantic_max_distance` (when set) is no match. With `semantic_size_penalty`
+    the order is by the distance corrected for the size of the document
+    (`_rank`); the `distance` of a candidate is always the raw one."""
     rows = await session.execute(nearest_statement(user, query, scope, settings))
     return [Candidate(*row) for row in rows.all()]
 

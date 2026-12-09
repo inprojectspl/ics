@@ -146,8 +146,9 @@ async def store_vectors(
 ) -> None:
     """Insert `(chunk_id, profile, vector)` rows; a vector is its components or
     its text form as the database printed it (a stored vector reused as it is).
-    The chunks are new: the index job replaces all chunks of a document, and
-    their vectors go with them by cascade, so there is no upsert."""
+    The chunks are new: the index job replaces all chunks of a document, or
+    keeps new ones beside them while a run is unfinished (`partial`), and their
+    vectors go with them by cascade, so there is no upsert."""
     if not rows:
         return
     await session.execute(
@@ -172,7 +173,9 @@ async def reusable(
     """Vectors the document already has, for the chunk texts among `texts`:
     `{text: vector}` with the vector in its text form, ready for `store_vectors`.
     A text embeds the same however often it is asked for, so an edit pays only
-    for the chunks that changed. Only vectors of `profile` count."""
+    for the chunks that changed, and a run that follows an unfinished one only
+    for what that one was not answered (its vectors are stored chunks too:
+    `partial`). Only vectors of `profile` count."""
     stored = await session.execute(
         text(
             f"SELECT c.id, c.text FROM asset_chunks c JOIN {TABLE} e ON e.chunk_id = c.id "

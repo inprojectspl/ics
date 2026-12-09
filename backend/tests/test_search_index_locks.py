@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.services.search_index import pipeline
+from app.services.search_index import indexer
 from app.services.search_index.pipeline import Outcome
 from tests.search_index_rig import (  # noqa: F401
     create_note,
@@ -77,7 +77,7 @@ async def test_job_waits_for_no_writer_until_it_writes(client, owner, rig):
 async def test_writer_never_waits_for_the_job_longer_than_a_lock_timeout(
     client, owner, rig, monkeypatch
 ):
-    monkeypatch.setattr(pipeline, "_WRITE_LOCK_TIMEOUT_SQL", "SET LOCAL lock_timeout = '1s'")
+    monkeypatch.setattr(indexer, "_WRITE_LOCK_TIMEOUT_SQL", "SET LOCAL lock_timeout = '1s'")
     asset_id = await create_note(client)
     rig.provider.gate = asyncio.Event()
     running = asyncio.create_task(rig.index(asset_id))

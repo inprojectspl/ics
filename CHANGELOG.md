@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Added
+
+- `ICS_SEMANTIC_SIZE_PENALTY` corrects the order of the semantic channel for the size of a
+  document. A document is judged by its nearest chunk, so one with hundreds of chunks came first
+  more often than its text earned. With a value above 0 the channel orders documents by the
+  distance plus the value times log10 of the number of chunks; the distance cap and the `distance`
+  of a passage stay the raw distance. The default is 0 (off); 0.010 is the value measured for
+  `gemini-embedding-001` at 768 dimensions (ADR-0036, `docs/DEPLOY.md` step 8).
+- Every hit of `mode=hybrid` carries `found_by`: `words`, `meaning` or `both` (all `words` when the
+  semantic channel did not run), and every passage carries `distance`, the cosine distance of its
+  text from the question. Search by meaning returns the nearest documents however far they are, so
+  a question the documents do not cover now comes back as a page of `meaning` hits with large
+  distances instead of a page that looks like any other. `mode=keyword` answers without either
+  field.
+
+### Changed
+
+- The word search of `mode=hybrid` asks for every word: `match=any` sent with it is answered as
+  `all`. A word channel that took any word put documents sharing one common word of the question
+  ahead of the one found by meaning; on the pilot (161 questions over 189 documents) the right
+  document was in the first three for 42.9% of the questions with any word and for 67.1% with every
+  word. `match` keeps its meaning in the default mode.
+- An interrupted run of the semantic index no longer starts a large document over. The vectors of
+  each answered request to the provider (16 chunks) are stored at once, and the next run embeds only
+  the chunks that have none, so a deploy, the run timeout or a spent budget costs at most one
+  request, and a document larger than `ICS_SEMANTIC_DAILY_TOKENS` is finished over several days
+  instead of never. A search sees a document's complete index or none of it. No migration and no
+  new setting (ADR-0036, "Partial results").
+- The distance cap `ICS_SEMANTIC_MAX_DISTANCE` stays off by default; ADR-0036 and `docs/DEPLOY.md`
+  record the measurement behind 0.40 for `gemini-embedding-001` at 768 dimensions and how to check
+  a value on your own index.
+
+### Fixed
+
+- A hybrid hit found by meaning alone no longer gets a snippet from the start of its text when the
+  same page holds a word hit; its `snippets` is empty and its text is not read.
+- `.env.example` and `docs/DEPLOY.md` generate the database passwords (`ICS_PG_PASSWORD`,
+  `ICS_APPS_PROVISIONER_PASSWORD`) with `openssl rand -hex 24`. They go into a connection URL
+  unescaped, and a base64 password with `/`, `+` or `@` broke the connection.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

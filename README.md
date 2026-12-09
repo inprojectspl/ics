@@ -105,7 +105,8 @@ and decides, link by link, who may read them.
 - One accent-insensitive full-text search over titles, summaries, tags, Markdown, PDF and Word
   text, and every page of an HTML bundle.
 - Optional **search by meaning**: agents ask in their own words and get hybrid results, word
-  hits and semantic hits fused, with the passage that matched. Off by default, pgvector
+  hits and semantic hits fused, each marked with the search that found it and carrying the
+  passage that matched. Documents can be kept out of it one by one. Off by default, pgvector
   optional, see [ADR-0036](./docs/decisions/0036-hybrid-document-search.md).
 - Version history with side-by-side diffs and one-click restore; writes can carry the expected
   version and a publication key, so a retried request never overwrites or duplicates.

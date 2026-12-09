@@ -171,6 +171,15 @@ class Passage(BaseModel):
     text: str
     locator: PassageLocator
     version: int
+    # Cosine distance of the passage from the question, 0 for the same meaning:
+    # how weak the best match of a document is. Values compare within one
+    # embedding model and dimension only, never across them.
+    distance: float | None = None
+
+
+# Which channel of `mode=hybrid` returned a hit: the word search, the search by
+# meaning, or both.
+FoundBy = Literal["words", "meaning", "both"]
 
 
 class SearchHit(BaseModel):
@@ -194,6 +203,11 @@ class SearchHit(BaseModel):
     # `mode=hybrid` only: the best passage found by meaning, none for a hit the
     # words alone found or whose text the role may not read.
     passages: list[Passage] = Field(default_factory=list)
+    # `mode=hybrid` only. `meaning` says no word of the question matched the
+    # document: it is the nearest one by meaning, which can still be far (the
+    # passage's `distance` says how far). Every hit is `words` when the semantic
+    # channel did not run.
+    found_by: FoundBy | None = None
 
 
 SemanticState = Literal["ready", "partial", "off", "error"]

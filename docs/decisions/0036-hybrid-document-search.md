@@ -1,6 +1,7 @@
 # Hybrid document search: bundle text in the word index, a semantic channel in PostgreSQL
 
-Status: accepted; implemented except the `ics-mcp` mode and the measurement that decides enabling it in production
+Status: accepted; implemented, with the `ics-mcp` mode. The distance cap is measured (see "Query"); the default mode and
+the web app are separate decisions
 (amends [ADR-0026](0026-unified-document-search.md))
 
 Scope: `backend/app/search.py`, `backend/app/services/document_search.py`,
@@ -222,14 +223,44 @@ document off, another process took it) stops the call within about 15 seconds,
 so a document that is switched off is not sent on to the provider. Vectors of a chunk whose text
 the document already has stored under the same profile are reused, and
 identical chunk texts are embedded once, so an edit pays for the chunks that
-changed and a rename or a tag change for the card only. A result dropped
-because the document changed meanwhile is paid for and lost: the cost is one
-document's embedding, and only on an edit during indexing.
+changed and a rename or a tag change for the card only.
+
+*Partial results.* A document that needs more than one request to the provider
+(more than 16 new chunk texts) does not wait for the last request to store what
+it was answered. After each request that another one follows, the vectors it
+returned are written in one short transaction under the claim: the chunks they
+belong to are kept in `asset_chunks` with negative ordinals, and their
+vectors go to the vector table as any other. A run that ends in the middle (a
+deploy restarts the worker, the run timeout, a spent budget, a provider that
+fails) costs the request in hand and not the document: reuse is by text over
+every stored chunk of the document under the current profile, so the next run
+embeds only the texts that still have no vector. The vectors of the last
+request go with the final write, so a document of one request is written once,
+as before. What can still be lost is one request, at most 16 texts: the one in
+hand when a run stops, or the last one when the final write is dropped because
+the document changed meanwhile.
+
+A kept row is not part of the index. Until a run finishes, the state row
+does not say `ready` for the live document, so the semantic channel leaves the
+document out, and the query reads ordinals from 0 only: a search sees the
+complete index of a document or none of it, never a half. The final write
+replaces every stored row of the document, so the kept rows of texts the
+document no longer has, or of another index profile, go with it; switching a
+document off, a request to index it again and a purge delete them with the
+chunks. A partial write that fails (the database is down, the lock timeout)
+ends the run as `write_failed` before another request is paid for.
+
+The marker is the ordinal, and nothing else was added. A work table would hold
+vectors, so `semantic-init` would have to create it beside the vector table and
+keep its dimension in step, a second manual step on every installation; a
+marker column would be a migration for what the ordinal already says, since a
+kept text has no position in an indexed version. The vectors an installation
+already has are untouched.
 
 *Very large documents.* Production data has one bundle of about 3.8 million
 tokens, half of all the text in the instance, which at the default 20,000
 tokens a minute needs three to four hours and would hold the job (and the
-shared budget) on one document, starting over each time the run is stopped. A
+shared budget) on one document for that long. A
 limit on the tokens embedded per document (`ICS_SEMANTIC_MAX_DOCUMENT_TOKENS`,
 400,000, 25 to 40 minutes at that rate: the provider asks for the tokens of 16
 chunks at a time, so a minute often fits one request) keeps the card and the
@@ -256,8 +287,8 @@ the switch, the document stays in the word channel, and the job never claims
 it. Operators read the state with `python -m app.cli semantic-status` or
 `GET /api/admin/semantic-index` (counts and codes), end the wait of failed
 documents or re-embed chosen ones from scratch with `semantic-reindex`.
-Known limit: the token limit per document must stay under what the budget can
-embed within the run timeout, or such a document starts over each time. The
+A document that the budget cannot embed within the run timeout, or within a
+day's budget, is finished over several runs (partial results, above). The
 same overview is at `GET /health/semantic-index` for monitoring inside the
 network (no login, like `/health/jobs`; the example proxy configuration does
 not publish it).
@@ -285,6 +316,16 @@ returned to read-only roles.
   document has now, the inverse of what the job calls due. A document with a
   stale or missing index is absent from this channel only and is never cited
   from old text.
+- The word channel asks for every word, whatever `match` says. `match` belongs
+  to the word mode alone: a hybrid request that sends `match=any` is not
+  refused but answered as with `all`, also when the word search stands in for a
+  semantic channel that cannot run. Widening a question is the semantic
+  channel's job, and a word channel that took any word put the documents with
+  one common word of the question ahead of the one found by meaning. On the
+  pilot of 4 December 2026 (161 questions over 189 documents) the right
+  document was among the first three results for 42.9% of the questions when the
+  word channel took any word, for 67.1% when it took every word, and for 65.2%
+  with the semantic channel alone; among the first ten, 73.3%, 83.2% and 82.6%.
 - Each channel offers its best `ICS_SEMANTIC_FUSION_DEPTH` (100) documents and
   they are fused by reciprocal rank: a document scores the sum of
   `1 / (60 + rank)` over the channels that returned it. Hits the word channel
@@ -312,6 +353,19 @@ returned to read-only roles.
   only the semantic channel found has no snippet. Passages follow the content
   rule of [ADR-0014](0014-office-documents.md): text of a held document is not
   returned to read-only roles, as with snippets.
+- A hit says which channel returned it, and a passage how far it is. `found_by`
+  is `words` (the word search alone), `meaning` (the semantic channel alone) or
+  `both`, read from the two ranks the fusion already holds; in `off` and `error`
+  every hit is `words`. A passage carries `distance`, the cosine distance of the
+  chunk from the question, rounded to three places. The semantic channel
+  returns the nearest documents even when none is near (a cap cuts only the far
+  end, see below), and `score` holds ranks only, so these two fields are how a
+  reader tells a document the words confirm from one that is only the nearest:
+  a page of `meaning` hits alone is a weak answer until a passage confirms it.
+  The distances of right and wrong documents overlap (the measurement below),
+  so a distance is read against the other hits of the same answer, not against
+  a fixed value, and within one model and dimension only, as the cap. The word
+  mode's response has neither field.
 - The response adds `semantic`. `ready`: the channel ran and covers every
   document in scope that is to be indexed. `partial`: it ran, but some are not
   indexed yet or any more (new, edited since, waiting for a retry, indexed under
@@ -336,12 +390,76 @@ returned to read-only roles.
 - Indexing leaves room for questions: it is held to all but
   `ICS_SEMANTIC_QUERY_RESERVE_PERCENT` (10) of each token budget window, which
   questions may use.
-- There is no distance cap by default (`ICS_SEMANTIC_MAX_DISTANCE=0`), so the
-  channel offers the nearest documents even when none is near, with passages,
-  and `total` is not zero while any document in scope is indexed; fusion puts
-  them below what both channels like. The constant of the fusion, the depth and
-  the cap are defaults, not results of the measurement. Until the measurement
-  sets them, hybrid mode stays opt-in and is not offered in `ics-mcp`.
+- The distance cap, `ICS_SEMANTIC_MAX_DISTANCE`, is off by default (0): the
+  channel then offers the nearest documents even when none is near, with
+  passages, and `total` is not zero while any document in scope is indexed;
+  fusion puts them below what both channels like. A cap holds only for the
+  model, the dimension and the distance it was measured with (the distances of
+  another model are on another scale), so the code ships none and an
+  installation sets it for its own profile. The constant of the fusion and the
+  depth are defaults, not results of a measurement. Measured on the pilot of 4
+  December 2026 (161 questions with a known right document, 30 questions that
+  nothing in the corpus answers, 189 documents, 5,783 chunks,
+  `gemini-embedding-001` at 768 dimensions, the cosine distance of a
+  document's nearest chunk):
+  - The right document is at 0.20 to 0.46 (median 0.30, 95th percentile 0.38,
+    99th 0.41). The nearest wrong document is as near (median 0.30, at most
+    0.375), and the nearest document of a question nothing answers is at 0.27
+    to 0.42 (median 0.36). The two overlap, a right document being nearer than
+    that nearest document in 82% of the pairs, so no value says that an answer
+    exists: a cap only cuts the far end.
+  - Of the values tried, in steps of 0.01, 0.40 is the smallest that loses at
+    most one right document in a hundred questions from the channel. It leaves
+    out 3 of the 161 right documents, but 2 of them were beyond the channel's
+    first 100 anyway, so the channel loses one (0.6%), and no question loses its
+    right document from the first ten of the fused result. It empties the
+    semantic list of 5 of the 30 questions that nothing answers, all of them
+    general-knowledge or technology questions, and cuts the median list of such
+    questions from 100 documents to 11; a question about the company or the
+    product still gets its nearest documents.
+  - A tighter cap costs more than it gains: 0.35 removes 15 of the 161 right
+    documents from the channel (9%) and the first ten of the fused result lose
+    4 questions (2.5%), for 18 empty lists out of 30; 0.30 removes about half of
+    the right documents.
+
+  The loss does not grow with the corpus (the distance of a right document
+  depends on the question and the document only), but the gain shrinks: a
+  larger corpus has a nearer document for more of the questions nothing
+  answers. A value is therefore checked again on the index that is served
+  before it is set (`docs/DEPLOY.md`), and again whenever the model or the
+  dimension changes. Hybrid mode stays opt-in per request: `ics-mcp` offers it
+  as the `mode` of `ics_assets_search`, and the default stays `keyword`.
+- The size correction, `ICS_SEMANTIC_SIZE_PENALTY`, is off by default (0). A
+  document is judged by its nearest chunk, and the best of many chunks is
+  nearer to any question than the best of few, whatever the document is about.
+  On the production index of 8 December 2026 (211 documents, the model and
+  dimension above) the 13 documents with more than 230 chunks, 6% of the
+  corpus, took 34% of the places in the first ten of the channel for the 161
+  questions and 13 of the 30 first places for the questions that nothing
+  answers. In a sample of 20 questions where such a document stood above the
+  right one, its passage answered the question in 4 and in part in 3. On the
+  pilot index the distance of a document's nearest chunk falls by 0.032 for
+  every tenfold number of chunks, by 0.031 for the questions nothing answers.
+  With the setting the channel orders documents by the distance plus the
+  penalty times log10 of the number of chunks the document has in the index:
+  nothing for one chunk, twice the penalty for a hundred. The cap and the
+  `distance` of a passage stay the raw distance. Simulated on the lists read
+  from production (the fusion rebuilt offline gives the served first ten for
+  every question; the numbers of chunks are estimated from the sizes of the
+  documents):
+  - 0.010 puts the right document in the first ten of the fused result for 9
+    more of the 161 questions and loses none; the large documents' share of
+    those places falls from 36% to 21%, and the 8 questions that a large
+    document answers keep it in the first ten.
+  - 0.015 gains 12 and loses none; 0.020 gains 12 and loses 2, and 2 of the 8
+    lose their large document; 0.030 is worse again.
+  - Judging a document by the mean of its nearest few chunks instead of the
+    nearest one was worse than no correction on the pilot (133 questions with
+    the right document in the first ten, then 131 and 130).
+
+  Like the cap, a value holds for one model and dimension only, so the code
+  ships none; 0.010 is the cautious one for the profile above, and it is
+  measured again on the served index after it is set.
 
 Changing the default mode and adding the mode to the web app are separate
 decisions after measurement.

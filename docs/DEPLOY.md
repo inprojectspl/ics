@@ -111,7 +111,7 @@ Copy [`.env.example`](https://github.com/inprojectspl/ics/blob/main/.env.example
 | Variable | Value |
 |---|---|
 | `ICS_SECRET_KEY` | `openssl rand -hex 32` |
-| `ICS_PG_PASSWORD` | the password from step 2 (`openssl rand -base64 24`) |
+| `ICS_PG_PASSWORD` | the password from step 2 (`openssl rand -hex 24`: it goes into the database URL unescaped, so no `/`, `+`, `@` or `:`) |
 | `ICS_BASE_URL` | `https://ics.example.com` |
 | `ICS_HTML_VIEWER_BASE` | `https://html-ics.example.com` (must differ from `ICS_BASE_URL`) |
 | `ICS_CORS_ORIGINS` | `https://ics.example.com` |
@@ -404,11 +404,13 @@ job; the query mode comes with its own step.
   of one document:
   its card, then its chunks in order up to that many tokens. The rest is not
   searched by meaning, the word search still has all of it, and the log names
-  the document (`semantic_index.truncated`, with the counts). A run that is
-  still going after `ICS_SEMANTIC_RUN_TIMEOUT_SECONDS` (7200) is stopped by
-  Arq and the document starts over, so keep the limit well under what the
-  budget can embed in that time, and under `ICS_SEMANTIC_DAILY_TOKENS` when that
-  is set (a document that costs more than a day's budget never finishes). Raising the limit later does not re-embed the
+  the document (`semantic_index.truncated`, with the counts). A run that stops
+  in the middle of a document (Arq ends it after
+  `ICS_SEMANTIC_RUN_TIMEOUT_SECONDS`, 7200; a deploy restarts the worker; the
+  budget of the minute or of the day is spent) loses the one request it was
+  waiting for, at most 16 chunks: the vectors of the requests answered before
+  are stored, and the next run embeds the rest. A document that costs more than
+  `ICS_SEMANTIC_DAILY_TOKENS` is therefore finished over several days. Raising the limit later does not re-embed the
   documents that were cut: run `semantic-reindex --asset <id>` for them. An edit
   past the limit costs nothing: the chunks are the same, so their stored
   vectors are reused.
@@ -437,7 +439,9 @@ job; the query mode comes with its own step.
 - **Searching by meaning.** `GET /api/assets/search-mcp?mode=hybrid` (the
   default, `keyword`, is the word search and answers as before) embeds the
   question once, reads the nearest chunks of the documents the caller may see
-  whose index is current, and fuses them with the word results. Each channel
+  whose index is current, and fuses them with the word results. The word
+  search of this mode asks for every word: `match` belongs to the default mode,
+  and `match=any` sent with `mode=hybrid` is answered as `all`. Each channel
   offers `ICS_SEMANTIC_FUSION_DEPTH` (100) documents, so `total` counts at most
   twice that many (so past that depth a page shows what the semantic channel
   found, not the remaining word matches) and a complete listing is the word
@@ -458,9 +462,32 @@ job; the query mode comes with its own step.
   of a question is cached for
   `ICS_SEMANTIC_QUERY_CACHE_SECONDS` (3600; 0 turns the cache off); the key holds
   a digest, never the question. `ICS_SEMANTIC_MAX_DISTANCE` (0, no cap) drops
-  chunks farther than that cosine distance: leave it until a measurement says
-  where useful matches end (without it a question with no good match still gets
-  its nearest documents, so keep the mode opt-in until it is set). The scan is exact, and its time is proportional to
+  chunks farther than that cosine distance; without it a question with no good
+  match still gets its nearest documents, with passages. A value holds only for
+  the model, the dimension and the distance it was measured with, because
+  another model's distances are on another scale. For `gemini-embedding-001` at
+  768 dimensions (cosine), measured on 161 questions over 189 documents, 0.40 is
+  the smallest cap, of the values tried in steps of 0.01, that loses at most one
+  right document in a hundred questions from the semantic channel: no question
+  loses its right document from the first ten of the fused result, and the
+  semantic list of the questions that are far from everything (5 of 30 that the
+  corpus does not answer) is empty, so such a question gets the word result
+  alone. The others still get their nearest documents, since the distances of a
+  right document (0.20 to 0.46) and of the nearest document of a question
+  nothing answers (0.27 to 0.42) overlap, and a cap of 0.35 or less loses
+  right documents (15 of 161 at 0.35). Check the value on the index you serve
+  before you set it (the gain shrinks as the corpus grows), and again whenever
+  the model or the dimension changes; the figures are in ADR-0036.
+  `ICS_SEMANTIC_SIZE_PENALTY` (0, off) corrects the order of the semantic list
+  for the size of a document: a document with hundreds of chunks is likelier to
+  have one near any question, so it comes first more often than its text earns.
+  With a value above 0 the list is ordered by the distance plus the value times
+  log10 of the document's number of chunks; the cap above and the `distance` in
+  the answer stay the raw distance. For `gemini-embedding-001` at 768 dimensions
+  0.010 is the cautious value (in a simulation on 161 questions it gained 9
+  right documents in the first ten and lost none; 0.020 began to lose), and like
+  the cap it holds for one model and dimension only (ADR-0036). The scan is
+  exact, and its time is proportional to
   the chunks of the documents the caller may see. **Measured** on synthetic
   documents of 10 chunks, 768 dimensions, PostgreSQL 18 with pgvector 0.8 on a
   Raspberry Pi 4 (4 cores, 4 GB, default database settings, other work running
@@ -650,7 +677,7 @@ In `.env` (see `.env.example`):
 | Variable | Value |
 |---|---|
 | `ICS_MICROAPPS_APP_HOST_SUFFIX` | the apps domain, e.g. `example.net` |
-| `ICS_APPS_PROVISIONER_PASSWORD` | the provisioner password above (`openssl rand -base64 24`) |
+| `ICS_APPS_PROVISIONER_PASSWORD` | the provisioner password above (`openssl rand -hex 24`: it goes into the database URL unescaped, so no `/`, `+`, `@` or `:`) |
 | `ICS_MICROAPPS_SERVICE_TOKEN` | `openssl rand -hex 32` |
 | `ICS_MICROAPPS_SESSION_SECRET` | `openssl rand -hex 32`, different from the token |
 

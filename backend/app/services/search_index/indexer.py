@@ -25,7 +25,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
@@ -296,6 +296,38 @@ class ClaimLost(Exception):
     """The claim a job works under is gone: another process took the document
     after the lease ran out, or a manager switched it off or asked for it again.
     What the job still computes is for nobody, so it stops."""
+
+
+# How long a write under a claim waits for the state row once it holds the
+# document row: a writer of a new version waits for the whole of it, so it stays
+# short.
+_WRITE_LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '5s'"
+
+
+async def hold(session: AsyncSession, asset_id: UUID, token: str) -> Signature | None:
+    """Open a write under the claim `token`. The document row is read first and
+    held against deletion and a new version until the commit, then the state
+    row, the order every writer of these rows uses; the chunks come after. The
+    job waits for a writer of a new version (it was first), and a writer of a
+    new version waits for the job, but only while the job waits for the state
+    row, which a lock timeout bounds. The live signature, None when the
+    document is gone. Raises `ClaimLost` when the claim is not this one any
+    more: the lease ran out and another process took the document, or a manager
+    switched it off."""
+    live = await signature(session, asset_id, lock=True)
+    if live is None:
+        return None
+    await session.execute(text(_WRITE_LOCK_TIMEOUT_SQL))
+    held = (
+        await session.execute(
+            select(AssetIndexState.lease_token)
+            .where(AssetIndexState.asset_id == asset_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if held != token:
+        raise ClaimLost
+    return live
 
 
 # How often a running job looks whether its claim is still its own, at the most.

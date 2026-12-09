@@ -67,6 +67,12 @@ def _ids(body: dict) -> list[str]:
     return [item["id"] for item in body["items"]]
 
 
+def _as_word_hits(keyword: dict) -> list[dict]:
+    """The hits of a word search as `mode=hybrid` gives them when the semantic
+    channel did not run: no passage, and each says the words found it."""
+    return [{**item, "passages": [], "found_by": "words"} for item in keyword["items"]]
+
+
 # ---------- what it finds ----------
 
 
@@ -198,6 +204,21 @@ async def test_a_hit_found_by_words_and_by_meaning_comes_first(client, owner, hy
     first = body["items"][0]
     # Found by its words too: a snippet with the word marked, and a passage.
     assert "<em>" in first["snippets"][0]["text"] and first["passages"]
+
+
+@pytest.mark.asyncio
+async def test_a_hit_found_by_meaning_alone_has_no_snippet_beside_a_word_hit(client, owner, hybrid):
+    by_words = await _note(client, *INVOICES)
+    by_meaning = await _note(client, *HOLIDAYS)
+    await hybrid.run()
+    hybrid.provider.query_as = "faktury rachunki zatwierdzana"
+
+    items = {item["id"]: item for item in (await _hybrid(client, "faktury"))["items"]}
+
+    # One page holds both. The word hit keeps its snippet; the other gets none,
+    # not the start of its text, which marks no word of the question.
+    assert "<em>" in items[str(by_words)]["snippets"][0]["text"]
+    assert items[str(by_meaning)]["passages"] and items[str(by_meaning)]["snippets"] == []
 
 
 @pytest.mark.asyncio
@@ -399,7 +420,7 @@ async def test_a_failing_provider_gives_the_word_result_and_says_error(client, o
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "error"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
     assert (body["total"], body["has_more"]) == (keyword["total"], keyword["has_more"])
 
 
@@ -413,7 +434,7 @@ async def test_no_provider_gives_the_word_result_and_says_off(client, owner, hyb
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "off"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
     assert hybrid.provider.calls == [("documents", 5)]
 
 
@@ -441,7 +462,7 @@ async def test_the_word_mode_answers_as_it_always_did(client, owner, hybrid):
     body = await _search(client, "invoices")
 
     assert body["items"] and "semantic" not in body
-    assert all("passages" not in item for item in body["items"])
+    assert all("passages" not in item and "found_by" not in item for item in body["items"])
     assert await _search(client, "invoices", mode="keyword") == body
     r = await client.get("/api/assets/search-mcp", params={"q": "invoices", "mode": "other"})
     assert r.status_code == 422
@@ -573,7 +594,7 @@ async def test_a_failing_budget_counter_gives_the_word_result_and_says_error(cli
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "error"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
 
 
 @pytest.mark.asyncio
@@ -594,7 +615,7 @@ async def test_a_failing_scan_gives_the_word_result_and_leaves_the_request_usabl
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "error"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
     monkeypatch.setattr(query, "nearest_documents", real)
     # The next request is a normal one.
     assert (await _hybrid(client, "invoices"))["semantic"] in ("ready", "partial")

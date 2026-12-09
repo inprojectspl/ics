@@ -52,8 +52,11 @@ async def search_with_snippets(
         Query(
             description=(
                 "`keyword` (the default): the word search. `hybrid`: the word search fused "
-                "with a search by meaning, with `passages` on the hits it found and `semantic` "
-                "on the page; the word search alone when the semantic channel cannot run."
+                "with a search by meaning, with `passages` on the hits it found, `found_by` on "
+                "every hit and `semantic` on the page; the word search alone when the semantic "
+                "channel cannot run. "
+                "`match` belongs to `keyword`: the word search of `hybrid` always asks for "
+                "every word, and `match=any` is answered as `all`."
             )
         ),
     ] = "keyword",
@@ -62,7 +65,9 @@ async def search_with_snippets(
 
     Stable order: relevance, content change time, id; concurrent edits can
     still reorder offset pages. A `hybrid` result holds the best documents of
-    both channels (at most twice `ICS_SEMANTIC_FUSION_DEPTH`), not every match.
+    both channels (at most twice `ICS_SEMANTIC_FUSION_DEPTH`), not every match;
+    each hit says in `found_by` which channel returned it (`words`, `meaning`,
+    `both`), and its passage carries the `distance` from the question.
     """
     started = search_log.start()
     if doc_type:
@@ -91,7 +96,8 @@ async def search_with_snippets(
         page = await keyword_page(session, user, req)
         # The word search answers as it always did: nothing of the hybrid mode.
         body = page.model_dump(
-            mode="json", exclude={"semantic": True, "items": {"__all__": {"passages"}}}
+            mode="json",
+            exclude={"semantic": True, "items": {"__all__": {"passages", "found_by"}}},
         )
     search_log.record(
         "search-mcp",
