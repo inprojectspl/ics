@@ -1,6 +1,7 @@
 # Hybrid document search: bundle text in the word index, a semantic channel in PostgreSQL
 
-Status: accepted; implemented except the `ics-mcp` mode and the measurement that decides enabling it in production
+Status: accepted; implemented, with the `ics-mcp` mode. The distance cap is measured (see "Query"); the default mode and
+the web app are separate decisions
 (amends [ADR-0026](0026-unified-document-search.md))
 
 Scope: `backend/app/search.py`, `backend/app/services/document_search.py`,
@@ -346,12 +347,45 @@ returned to read-only roles.
 - Indexing leaves room for questions: it is held to all but
   `ICS_SEMANTIC_QUERY_RESERVE_PERCENT` (10) of each token budget window, which
   questions may use.
-- There is no distance cap by default (`ICS_SEMANTIC_MAX_DISTANCE=0`), so the
-  channel offers the nearest documents even when none is near, with passages,
-  and `total` is not zero while any document in scope is indexed; fusion puts
-  them below what both channels like. The constant of the fusion, the depth and
-  the cap are defaults, not results of the measurement. Until the measurement
-  sets them, hybrid mode stays opt-in and is not offered in `ics-mcp`.
+- The distance cap, `ICS_SEMANTIC_MAX_DISTANCE`, is off by default (0): the
+  channel then offers the nearest documents even when none is near, with
+  passages, and `total` is not zero while any document in scope is indexed;
+  fusion puts them below what both channels like. A cap holds only for the
+  model, the dimension and the distance it was measured with (the distances of
+  another model are on another scale), so the code ships none and an
+  installation sets it for its own profile. The constant of the fusion and the
+  depth are defaults, not results of a measurement. Measured on the pilot of 4
+  December 2026 (161 questions with a known right document, 30 questions that
+  nothing in the corpus answers, 189 documents, 5,783 chunks,
+  `gemini-embedding-001` at 768 dimensions, the cosine distance of a
+  document's nearest chunk):
+  - The right document is at 0.20 to 0.46 (median 0.30, 95th percentile 0.38,
+    99th 0.41). The nearest wrong document is as near (median 0.30, at most
+    0.375), and the nearest document of a question nothing answers is at 0.27
+    to 0.42 (median 0.36). The two overlap, a right document being nearer than
+    that nearest document in 82% of the pairs, so no value says that an answer
+    exists: a cap only cuts the far end.
+  - Of the values tried, in steps of 0.01, 0.40 is the smallest that loses at
+    most one right document in a hundred questions from the channel. It leaves
+    out 3 of the 161 right documents, but 2 of them were beyond the channel's
+    first 100 anyway, so the channel loses one (0.6%), and no question loses its
+    right document from the first ten of the fused result. It empties the
+    semantic list of 5 of the 30 questions that nothing answers, all of them
+    general-knowledge or technology questions, and cuts the median list of such
+    questions from 100 documents to 11; a question about the company or the
+    product still gets its nearest documents.
+  - A tighter cap costs more than it gains: 0.35 removes 15 of the 161 right
+    documents from the channel (9%) and the first ten of the fused result lose
+    4 questions (2.5%), for 18 empty lists out of 30; 0.30 removes about half of
+    the right documents.
+
+  The loss does not grow with the corpus (the distance of a right document
+  depends on the question and the document only), but the gain shrinks: a
+  larger corpus has a nearer document for more of the questions nothing
+  answers. A value is therefore checked again on the index that is served
+  before it is set (`docs/DEPLOY.md`), and again whenever the model or the
+  dimension changes. Hybrid mode stays opt-in per request: `ics-mcp` offers it
+  as the `mode` of `ics_assets_search`, and the default stays `keyword`.
 
 Changing the default mode and adding the mode to the web app are separate
 decisions after measurement.

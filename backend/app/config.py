@@ -273,9 +273,10 @@ class Settings(BaseSettings):
     # vector of a question is cached for `query_cache_seconds` (0 = no cache).
     # Each channel offers at most `fusion_depth` documents to the fused list, so
     # a hybrid result holds at most twice as many. A chunk farther from the
-    # question than `max_distance` (cosine, 0 = no cap) is no match. Indexing
-    # may spend at most `100 - query_reserve_percent` percent of each token
-    # budget window: the rest is left for the questions of people.
+    # question than `max_distance` (cosine, 0 = no cap) is no match; a value
+    # holds for one model and dimension only, ADR-0036 has the measured one.
+    # Indexing may spend at most `100 - query_reserve_percent` percent of each
+    # token budget window: the rest is left for the questions of people.
     semantic_query_cache_seconds: NonNegativeInt = 3_600
     semantic_fusion_depth: int = Field(100, ge=10, le=500)
     semantic_max_distance: float = Field(0.0, ge=0.0, le=2.0)

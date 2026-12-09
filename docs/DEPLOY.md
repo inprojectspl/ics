@@ -460,9 +460,23 @@ job; the query mode comes with its own step.
   of a question is cached for
   `ICS_SEMANTIC_QUERY_CACHE_SECONDS` (3600; 0 turns the cache off); the key holds
   a digest, never the question. `ICS_SEMANTIC_MAX_DISTANCE` (0, no cap) drops
-  chunks farther than that cosine distance: leave it until a measurement says
-  where useful matches end (without it a question with no good match still gets
-  its nearest documents, so keep the mode opt-in until it is set). The scan is exact, and its time is proportional to
+  chunks farther than that cosine distance; without it a question with no good
+  match still gets its nearest documents, with passages. A value holds only for
+  the model, the dimension and the distance it was measured with, because
+  another model's distances are on another scale. For `gemini-embedding-001` at
+  768 dimensions (cosine), measured on 161 questions over 189 documents, 0.40 is
+  the smallest cap, of the values tried in steps of 0.01, that loses at most one
+  right document in a hundred questions from the semantic channel: no question
+  loses its right document from the first ten of the fused result, and the
+  semantic list of the questions that are far from everything (5 of 30 that the
+  corpus does not answer) is empty, so such a question gets the word result
+  alone. The others still get their nearest documents, since the distances of a
+  right document (0.20 to 0.46) and of the nearest document of a question
+  nothing answers (0.27 to 0.42) overlap, and a cap of 0.35 or less loses
+  right documents (15 of 161 at 0.35). Check the value on the index you serve
+  before you set it (the gain shrinks as the corpus grows), and again whenever
+  the model or the dimension changes; the figures are in ADR-0036. The scan is
+  exact, and its time is proportional to
   the chunks of the documents the caller may see. **Measured** on synthetic
   documents of 10 chunks, 768 dimensions, PostgreSQL 18 with pgvector 0.8 on a
   Raspberry Pi 4 (4 cores, 4 GB, default database settings, other work running
