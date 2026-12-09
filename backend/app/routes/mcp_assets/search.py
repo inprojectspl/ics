@@ -53,7 +53,9 @@ async def search_with_snippets(
             description=(
                 "`keyword` (the default): the word search. `hybrid`: the word search fused "
                 "with a search by meaning, with `passages` on the hits it found and `semantic` "
-                "on the page; the word search alone when the semantic channel cannot run."
+                "on the page; the word search alone when the semantic channel cannot run. "
+                "`match` belongs to `keyword`: the word search of `hybrid` always asks for "
+                "every word, and `match=any` is answered as `all`."
             )
         ),
     ] = "keyword",
