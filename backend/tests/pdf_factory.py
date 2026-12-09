@@ -113,7 +113,9 @@ def make_pdf(
 
     parent = None
     for title, page_index, level in bookmarks:
-        item = writer.add_outline_item(title, page_index, parent=parent if level > 1 else None)
+        item = writer.add_outline_item(
+            title=title, page_number=page_index, parent=parent if level > 1 else None
+        )
         if level == 1:
             parent = item
 

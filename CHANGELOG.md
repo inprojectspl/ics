@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+### Security
+
+- The development and build tools move past their advisories: vite 8.4.2, vitest and
+  `@vitest/coverage-v8` 5.1.2, undici (through jsdom), seroval and solid-js (through the
+  React Query devtools) and source-map-js (through Tailwind CSS). `npm audit` reported 8,
+  one of them critical, and now reports none. None of these packages is part of the
+  production bundle: the devtools load in development only.
+
+### Changed
+
+- Frontend dependencies move to the latest release in their range, among them React 19.3.1,
+  mermaid 12.4.1, shiki 4.6.1, pdf.js 6.5.438 and TanStack Query 5.108.7; the tests run on
+  jsdom 31 and jest-dom 8, and the end-to-end tests on Playwright 1.65.2.
+- Backend dependencies move to their latest releases, among them FastAPI 0.166, Starlette
+  1.10, Uvicorn 0.56, cryptography 51 and pypdf 7.3. SQLAlchemy stays on the 2.0 line
+  (2.0.59): 2.1 changes typing and deprecates APIs that ICS uses, so it gets its own change.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
