@@ -111,7 +111,7 @@ Copy [`.env.example`](https://github.com/inprojectspl/ics/blob/main/.env.example
 | Variable | Value |
 |---|---|
 | `ICS_SECRET_KEY` | `openssl rand -hex 32` |
-| `ICS_PG_PASSWORD` | the password from step 2 (`openssl rand -base64 24`) |
+| `ICS_PG_PASSWORD` | the password from step 2 (`openssl rand -hex 24`: it goes into the database URL unescaped, so no `/`, `+`, `@` or `:`) |
 | `ICS_BASE_URL` | `https://ics.example.com` |
 | `ICS_HTML_VIEWER_BASE` | `https://html-ics.example.com` (must differ from `ICS_BASE_URL`) |
 | `ICS_CORS_ORIGINS` | `https://ics.example.com` |
@@ -677,7 +677,7 @@ In `.env` (see `.env.example`):
 | Variable | Value |
 |---|---|
 | `ICS_MICROAPPS_APP_HOST_SUFFIX` | the apps domain, e.g. `example.net` |
-| `ICS_APPS_PROVISIONER_PASSWORD` | the provisioner password above (`openssl rand -base64 24`) |
+| `ICS_APPS_PROVISIONER_PASSWORD` | the provisioner password above (`openssl rand -hex 24`: it goes into the database URL unescaped, so no `/`, `+`, `@` or `:`) |
 | `ICS_MICROAPPS_SERVICE_TOKEN` | `openssl rand -hex 32` |
 | `ICS_MICROAPPS_SESSION_SECRET` | `openssl rand -hex 32`, different from the token |
 
