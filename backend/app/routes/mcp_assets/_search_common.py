@@ -27,7 +27,7 @@ from app.services.read_size import estimated_tokens
 from app.services.search_scope import scope_filters
 from app.util import now as utc_now
 
-from ._models import Passage, SearchHit, SearchPage, SearchSnippet
+from ._models import FoundBy, Passage, SearchHit, SearchPage, SearchSnippet
 from ._snippets import snippet_columns, snippet_positions
 
 
@@ -87,10 +87,12 @@ async def build_hits(
     user: User,
     rows: Sequence[Row[Any]],
     passages: Mapping[UUID, list[Passage]] | None = None,
+    found_by: Mapping[UUID, FoundBy] | None = None,
 ) -> list[SearchHit]:
     """The hits of a page, in the order of `rows`. A row carries the columns of
     `hit_columns` and the snippet columns, which are NULL for a document the
-    word channel did not return; `passages` are the ones found by meaning."""
+    word channel did not return; `passages` are the ones found by meaning and
+    `found_by` names the channel of each hit (`mode=hybrid` only)."""
     superseded = {row.id for row in rows if row.superseded}
     successors = await graph_signals.latest_successors(session, user, superseded)
     ends = await graph_signals.chain_ends(session, user, successors)
@@ -132,6 +134,7 @@ async def build_hits(
                 archived=row.archived_at is not None,
                 snippets=snippets,
                 passages=[] if row.id in withheld else list((passages or {}).get(row.id, [])),
+                found_by=(found_by or {}).get(row.id),
             )
         )
     return hits

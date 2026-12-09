@@ -45,7 +45,7 @@ from app.services.search_fusion import Ranked, fuse
 from app.services.search_index import query
 from app.services.semantic import EmbeddingError, get_provider
 
-from ._models import Passage, PassageLocator, SearchPage, SemanticState
+from ._models import FoundBy, Passage, PassageLocator, SearchPage, SemanticState
 from ._search_common import SearchRequest, build_hits, hit_columns, keyword_page
 from ._snippets import snippet_columns
 
@@ -84,7 +84,15 @@ def _passage(found: query.Candidate) -> Passage:
             format="markdown" if converted else None,
         ),
         version=found.version,
+        # Three places: enough to tell a near passage from a far one.
+        distance=round(found.distance, 3),
     )
+
+
+def _found_by(item: Ranked) -> FoundBy:
+    if item.word_rank is None:
+        return "meaning"
+    return "words" if item.semantic_rank is None else "both"
 
 
 async def _words_only(
@@ -92,6 +100,9 @@ async def _words_only(
 ) -> SearchPage:
     page = await keyword_page(session, user, req)
     page.semantic = semantic
+    # The word search alone answered, so every hit says so.
+    for hit in page.items:
+        hit.found_by = "words"
     return page
 
 
@@ -225,7 +236,9 @@ async def hybrid_page(
     rows = await _page_rows(session, user, req, page, set(word_ids)) if page else []
     on_page = {item.id for item in page}
     passages = {item.asset_id: [_passage(item)] for item in found if item.asset_id in on_page}
-    items = await build_hits(session, user, rows, passages)
+    items = await build_hits(
+        session, user, rows, passages, {item.id: _found_by(item) for item in page}
+    )
     return SearchPage(
         items=items,
         total=len(fused),

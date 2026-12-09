@@ -323,6 +323,19 @@ returned to read-only roles.
   only the semantic channel found has no snippet. Passages follow the content
   rule of [ADR-0014](0014-office-documents.md): text of a held document is not
   returned to read-only roles, as with snippets.
+- A hit says which channel returned it, and a passage how far it is. `found_by`
+  is `words` (the word search alone), `meaning` (the semantic channel alone) or
+  `both`, read from the two ranks the fusion already holds; in `off` and `error`
+  every hit is `words`. A passage carries `distance`, the cosine distance of the
+  chunk from the question, rounded to three places. The semantic channel
+  returns the nearest documents even when none is near (a cap cuts only the far
+  end, see below), and `score` holds ranks only, so these two fields are how a
+  reader tells a document the words confirm from one that is only the nearest:
+  a page of `meaning` hits alone is a weak answer until a passage confirms it.
+  The distances of right and wrong documents overlap (the measurement below),
+  so a distance is read against the other hits of the same answer, not against
+  a fixed value, and within one model and dimension only, as the cap. The word
+  mode's response has neither field.
 - The response adds `semantic`. `ready`: the channel ran and covers every
   document in scope that is to be indexed. `partial`: it ran, but some are not
   indexed yet or any more (new, edited since, waiting for a retry, indexed under

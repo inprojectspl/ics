@@ -67,6 +67,12 @@ def _ids(body: dict) -> list[str]:
     return [item["id"] for item in body["items"]]
 
 
+def _as_word_hits(keyword: dict) -> list[dict]:
+    """The hits of a word search as `mode=hybrid` gives them when the semantic
+    channel did not run: no passage, and each says the words found it."""
+    return [{**item, "passages": [], "found_by": "words"} for item in keyword["items"]]
+
+
 # ---------- what it finds ----------
 
 
@@ -414,7 +420,7 @@ async def test_a_failing_provider_gives_the_word_result_and_says_error(client, o
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "error"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
     assert (body["total"], body["has_more"]) == (keyword["total"], keyword["has_more"])
 
 
@@ -428,7 +434,7 @@ async def test_no_provider_gives_the_word_result_and_says_off(client, owner, hyb
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "off"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
     assert hybrid.provider.calls == [("documents", 5)]
 
 
@@ -456,7 +462,7 @@ async def test_the_word_mode_answers_as_it_always_did(client, owner, hybrid):
     body = await _search(client, "invoices")
 
     assert body["items"] and "semantic" not in body
-    assert all("passages" not in item for item in body["items"])
+    assert all("passages" not in item and "found_by" not in item for item in body["items"])
     assert await _search(client, "invoices", mode="keyword") == body
     r = await client.get("/api/assets/search-mcp", params={"q": "invoices", "mode": "other"})
     assert r.status_code == 422
@@ -588,7 +594,7 @@ async def test_a_failing_budget_counter_gives_the_word_result_and_says_error(cli
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "error"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
 
 
 @pytest.mark.asyncio
@@ -609,7 +615,7 @@ async def test_a_failing_scan_gives_the_word_result_and_leaves_the_request_usabl
     body = await _hybrid(client, "invoices")
 
     assert body["semantic"] == "error"
-    assert body["items"] == [{**item, "passages": []} for item in keyword["items"]]
+    assert body["items"] == _as_word_hits(keyword)
     monkeypatch.setattr(query, "nearest_documents", real)
     # The next request is a normal one.
     assert (await _hybrid(client, "invoices"))["semantic"] in ("ready", "partial")
