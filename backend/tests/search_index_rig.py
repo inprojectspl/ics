@@ -65,13 +65,14 @@ def semantic_conf(**overrides: Any) -> Settings:
 
 class ScriptedProvider(FakeProvider):
     """The offline provider, plus what the failure tests need: `down` makes
-    every call fail with that error, and `gate` holds the first call until it
-    is set, with `entered` telling a test that the call has begun and
-    `cancelled` that a held call was given up."""
+    every call fail with that error, from the call numbered `down_from` on, and
+    `gate` holds the first call until it is set, with `entered` telling a test
+    that the call has begun and `cancelled` that a held call was given up."""
 
     def __init__(self, dimensions: int = DIMENSIONS) -> None:
         super().__init__(dimensions)
         self.down: EmbeddingError | None = None
+        self.down_from = 1
         self.gate: asyncio.Event | None = None
         self.entered = asyncio.Event()
         self.cancelled = False
@@ -86,7 +87,7 @@ class ScriptedProvider(FakeProvider):
             except asyncio.CancelledError:
                 self.cancelled = True
                 raise
-        if self.down is not None:
+        if self.down is not None and self.started >= self.down_from:
             self.calls.append(("documents", len(texts)))
             raise self.down
         return await super().embed_documents(texts)

@@ -249,7 +249,14 @@ def nearest_statement(
         .join(EMBEDDINGS, EMBEDDINGS.c.chunk_id == AssetChunk.id)
         .join(Asset, Asset.id == AssetChunk.asset_id)
         .join(AssetIndexState, AssetIndexState.asset_id == Asset.id)
-        .where(EMBEDDINGS.c.profile == profile.key, is_current(profile), *scope)
+        # An ordinal below 0 is a vector kept from an unfinished run (`partial`),
+        # not a chunk of the indexed version.
+        .where(
+            EMBEDDINGS.c.profile == profile.key,
+            AssetChunk.ordinal >= 0,
+            is_current(profile),
+            *scope,
+        )
         .cte("scored")
     )
     # One row per document first, then the list: otherwise the chunks of one

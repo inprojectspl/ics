@@ -404,11 +404,13 @@ job; the query mode comes with its own step.
   of one document:
   its card, then its chunks in order up to that many tokens. The rest is not
   searched by meaning, the word search still has all of it, and the log names
-  the document (`semantic_index.truncated`, with the counts). A run that is
-  still going after `ICS_SEMANTIC_RUN_TIMEOUT_SECONDS` (7200) is stopped by
-  Arq and the document starts over, so keep the limit well under what the
-  budget can embed in that time, and under `ICS_SEMANTIC_DAILY_TOKENS` when that
-  is set (a document that costs more than a day's budget never finishes). Raising the limit later does not re-embed the
+  the document (`semantic_index.truncated`, with the counts). A run that stops
+  in the middle of a document (Arq ends it after
+  `ICS_SEMANTIC_RUN_TIMEOUT_SECONDS`, 7200; a deploy restarts the worker; the
+  budget of the minute or of the day is spent) loses the one request it was
+  waiting for, at most 16 chunks: the vectors of the requests answered before
+  are stored, and the next run embeds the rest. A document that costs more than
+  `ICS_SEMANTIC_DAILY_TOKENS` is therefore finished over several days. Raising the limit later does not re-embed the
   documents that were cut: run `semantic-reindex --asset <id>` for them. An edit
   past the limit costs nothing: the chunks are the same, so their stored
   vectors are reused.

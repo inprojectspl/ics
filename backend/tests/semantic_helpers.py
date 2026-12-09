@@ -102,6 +102,7 @@ class FakeProvider:
 
     name = "fake"
     model = "fake-embedding"
+    batch_size = 16
 
     def __init__(self, dimensions: int = 768) -> None:
         self.dimensions = dimensions

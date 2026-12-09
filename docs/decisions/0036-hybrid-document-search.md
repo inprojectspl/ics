@@ -223,14 +223,44 @@ document off, another process took it) stops the call within about 15 seconds,
 so a document that is switched off is not sent on to the provider. Vectors of a chunk whose text
 the document already has stored under the same profile are reused, and
 identical chunk texts are embedded once, so an edit pays for the chunks that
-changed and a rename or a tag change for the card only. A result dropped
-because the document changed meanwhile is paid for and lost: the cost is one
-document's embedding, and only on an edit during indexing.
+changed and a rename or a tag change for the card only.
+
+*Partial results.* A document that needs more than one request to the provider
+(more than 16 new chunk texts) does not wait for the last request to store what
+it was answered. After each request that another one follows, the vectors it
+returned are written in one short transaction under the claim: the chunks they
+belong to are kept in `asset_chunks` with negative ordinals, and their
+vectors go to the vector table as any other. A run that ends in the middle (a
+deploy restarts the worker, the run timeout, a spent budget, a provider that
+fails) costs the request in hand and not the document: reuse is by text over
+every stored chunk of the document under the current profile, so the next run
+embeds only the texts that still have no vector. The vectors of the last
+request go with the final write, so a document of one request is written once,
+as before. What can still be lost is one request, at most 16 texts: the one in
+hand when a run stops, or the last one when the final write is dropped because
+the document changed meanwhile.
+
+A kept row is not part of the index. Until a run finishes, the state row
+does not say `ready` for the live document, so the semantic channel leaves the
+document out, and the query reads ordinals from 0 only: a search sees the
+complete index of a document or none of it, never a half. The final write
+replaces every stored row of the document, so the kept rows of texts the
+document no longer has, or of another index profile, go with it; switching a
+document off, a request to index it again and a purge delete them with the
+chunks. A partial write that fails (the database is down, the lock timeout)
+ends the run as `write_failed` before another request is paid for.
+
+The marker is the ordinal, and nothing else was added. A work table would hold
+vectors, so `semantic-init` would have to create it beside the vector table and
+keep its dimension in step, a second manual step on every installation; a
+marker column would be a migration for what the ordinal already says, since a
+kept text has no position in an indexed version. The vectors an installation
+already has are untouched.
 
 *Very large documents.* Production data has one bundle of about 3.8 million
 tokens, half of all the text in the instance, which at the default 20,000
 tokens a minute needs three to four hours and would hold the job (and the
-shared budget) on one document, starting over each time the run is stopped. A
+shared budget) on one document for that long. A
 limit on the tokens embedded per document (`ICS_SEMANTIC_MAX_DOCUMENT_TOKENS`,
 400,000, 25 to 40 minutes at that rate: the provider asks for the tokens of 16
 chunks at a time, so a minute often fits one request) keeps the card and the
@@ -257,8 +287,8 @@ the switch, the document stays in the word channel, and the job never claims
 it. Operators read the state with `python -m app.cli semantic-status` or
 `GET /api/admin/semantic-index` (counts and codes), end the wait of failed
 documents or re-embed chosen ones from scratch with `semantic-reindex`.
-Known limit: the token limit per document must stay under what the budget can
-embed within the run timeout, or such a document starts over each time. The
+A document that the budget cannot embed within the run timeout, or within a
+day's budget, is finished over several runs (partial results, above). The
 same overview is at `GET /health/semantic-index` for monitoring inside the
 network (no login, like `/health/jobs`; the example proxy configuration does
 not publish it).

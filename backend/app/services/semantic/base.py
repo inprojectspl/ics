@@ -62,12 +62,17 @@ class EmbeddingProvider(Protocol):
     name: str
     model: str
     dimensions: int
+    # Texts per request to the model. A caller that wants to keep what is
+    # answered so far cuts its texts into pieces of this size and calls once
+    # for each (the index job does).
+    batch_size: int
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """One unit-length vector per text, in order, for texts that are stored
         and searched. Made for indexing, so it is patient: it retries and waits
-        out a spent per-minute budget. It is all or nothing: an error discards
-        the vectors of the batches before it, and the caller retries the call."""
+        out a spent per-minute budget. One call is all or nothing: an error
+        discards the vectors of the requests before it, so a caller with more
+        than `batch_size` texts that must not lose them calls once per piece."""
         ...
 
     async def embed_query(self, text: str) -> list[float]:

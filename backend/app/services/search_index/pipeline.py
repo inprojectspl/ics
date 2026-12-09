@@ -9,6 +9,9 @@ manager switched the document off, another process took it) stops the call to
 the provider within seconds. A result that no longer matches the document
 (edited meanwhile) is dropped and the document is picked up again; the vectors
 of unchanged chunks are not lost, because the next run reuses what is stored.
+A document that needs more than one request to the provider has the vectors of
+each answered request kept at once (`partial`), so a run that ends in the
+middle, for whatever reason, costs the request in hand and not the document.
 
 Failures are codes, never text: the log and the state row carry the code of
 the step that failed, not anything a document or a provider said.
@@ -23,24 +26,20 @@ from enum import StrEnum
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import undefer
 
 from app.config import Settings
 from app.models import Asset, AssetChunk, AssetIndexState
 from app.services import bundle_text
-from app.services.search_index import indexer, vectors
+from app.services.search_index import indexer, partial, vectors
 from app.services.search_index.chunker import Chunk
 from app.services.search_index.indexer import ClaimLost, Profile, SessionFactory, Signature
 from app.services.search_index.sources import document_chunks
 from app.services.semantic.base import EmbeddingError, EmbeddingProvider
 
 logger = structlog.get_logger("semantic_index")
-
-# How long the write waits for the state row once it holds the document row: a
-# writer of a new version waits for the whole of it, so it stays short.
-_WRITE_LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '5s'"
 
 # The provider said "not now": wait, and do not count it against the document.
 PAUSE_CODES = frozenset(
@@ -197,28 +196,19 @@ async def _replace(
     chunks: list[Chunk],
     vector_of: dict[str, list[float] | str],
 ) -> Outcome:
-    """The one write: the chunks, their vectors and the state, or nothing. The
-    document row is read first and held against deletion and a new version until
-    the commit, then the state row, then the chunks, the order every other writer
-    of these rows uses. The job waits for a writer of a new version (it was first),
-    and a writer of a new version waits for the job, but only while the job waits
-    for the state row, which a lock timeout bounds."""
+    """The one write that ends a run: the chunks, their vectors and the state,
+    or nothing. The rows are locked in the order of `indexer.hold`. Every stored
+    chunk of the document goes, the vectors kept from unfinished runs with them
+    (`partial`), so what is left describes the document as `seen`."""
     async with factory() as session:
-        live = await indexer.signature(session, asset_id, lock=True)
+        try:
+            live = await indexer.hold(session, asset_id, token)
+        except ClaimLost:
+            # Another process took the document, or a manager switched it off:
+            # that outcome stands, this one is dropped.
+            return Outcome.LOST
         if live is None:
             return Outcome.GONE
-        await session.execute(text(_WRITE_LOCK_TIMEOUT_SQL))
-        held = (
-            await session.execute(
-                select(AssetIndexState.lease_token)
-                .where(AssetIndexState.asset_id == asset_id)
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        if held != token:
-            # The lease ran out and another process took the document, or a
-            # manager switched it off: that outcome stands, this one is dropped.
-            return Outcome.LOST
         if live.deleted or live != seen:
             await indexer.release(session, asset_id, token)
             await session.commit()
@@ -284,6 +274,24 @@ async def _until_lost[T](lost: asyncio.Event, call: Awaitable[T]) -> T:
         await asyncio.gather(task, watch, return_exceptions=True)
 
 
+async def _keep(
+    factory: SessionFactory,
+    asset_id: UUID,
+    token: str,
+    profile: Profile,
+    chunks: list[Chunk],
+    produced: list[list[float]],
+) -> None:
+    """Keep the vectors of one answered request (`partial.keep`). A database
+    that cannot take them would not take the final write either, so the run
+    stops here as a failed write and pays for nothing more."""
+    try:
+        await partial.keep(factory, asset_id, token, profile, _rows(asset_id, chunks), produced)
+    except SQLAlchemyError as exc:
+        logger.warning("semantic_index.partial_write_failed", error=type(exc).__name__)
+        raise IndexFailure("write_failed") from exc
+
+
 async def _prepare(
     factory: SessionFactory,
     asset_id: UUID,
@@ -332,11 +340,22 @@ async def _prepare(
         known = await vectors.reusable(session, asset_id, profile.key, texts)
     fresh = [text for text in texts if text not in known]
     vector_of: dict[str, list[float] | str] = dict(known)
-    if fresh:
-        produced = await _until_lost(lost, provider.embed_documents(fresh))
-        if len(produced) != len(fresh):
+    chunk_of: dict[str, Chunk] = {}
+    for chunk in chunks:
+        chunk_of.setdefault(chunk.text, chunk)
+    # One call for each request to the provider, so that what is answered can be
+    # kept before the next request is sent.
+    for start in range(0, len(fresh), provider.batch_size):
+        batch = fresh[start : start + provider.batch_size]
+        produced = await _until_lost(lost, provider.embed_documents(batch))
+        if len(produced) != len(batch):
             raise EmbeddingError("embedding_bad_response", "the provider answered a wrong count")
-        vector_of.update(zip(fresh, produced, strict=True))
+        vector_of.update(zip(batch, produced, strict=True))
+        if start + provider.batch_size < len(fresh):
+            # The vectors of the last request go with the write that follows it.
+            await _keep(
+                factory, asset_id, token, profile, [chunk_of[text] for text in batch], produced
+            )
     return _Prepared(seen.live, chunks, vector_of, embedded=len(fresh), truncated=cut)
 
 

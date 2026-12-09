@@ -56,6 +56,7 @@ _QUERYING = _Policy(timeout=5.0, attempts=2, max_wait=2.0, budget_wait=0.0)
 
 class OpenAICompatibleProvider:
     name = "openai"
+    batch_size = _BATCH_SIZE
     # Tests replace the network with an `httpx.MockTransport`.
     transport: httpx.AsyncBaseTransport | None = None
 
@@ -74,8 +75,8 @@ class OpenAICompatibleProvider:
         if not texts:
             return vectors
         async with self._client(self._indexing) as client:
-            for start in range(0, len(texts), _BATCH_SIZE):
-                batch = texts[start : start + _BATCH_SIZE]
+            for start in range(0, len(texts), self.batch_size):
+                batch = texts[start : start + self.batch_size]
                 vectors.extend(await self._embed(client, batch, _DOCUMENT, self._indexing))
         return vectors
 

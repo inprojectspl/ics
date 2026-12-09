@@ -95,8 +95,13 @@ class AssetChunk(Base):
     `end_line` a 1-based inclusive range like `lines=N-M`, `page` a page of a
     PDF or an office document, `anchor` the heading anchor of the outline.
     `id` is what the vector table references. The rows of a document are
-    replaced together with its state row, so they always describe its
-    `indexed_version`."""
+    replaced together with its state row, so the rows with an `ordinal` from 0
+    always describe its `indexed_version`.
+
+    A row with a negative `ordinal` is not part of that version: it holds a
+    vector an unfinished run of the index job was already answered, for the
+    next run to reuse (`services/search_index/partial.py`). It goes with the
+    next replacement, and no search reads it."""
 
     __tablename__ = "asset_chunks"
     __table_args__ = (
