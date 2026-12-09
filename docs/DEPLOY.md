@@ -437,7 +437,9 @@ job; the query mode comes with its own step.
 - **Searching by meaning.** `GET /api/assets/search-mcp?mode=hybrid` (the
   default, `keyword`, is the word search and answers as before) embeds the
   question once, reads the nearest chunks of the documents the caller may see
-  whose index is current, and fuses them with the word results. Each channel
+  whose index is current, and fuses them with the word results. The word
+  search of this mode asks for every word: `match` belongs to the default mode,
+  and `match=any` sent with `mode=hybrid` is answered as `all`. Each channel
   offers `ICS_SEMANTIC_FUSION_DEPTH` (100) documents, so `total` counts at most
   twice that many (so past that depth a page shows what the semantic channel
   found, not the remaining word matches) and a complete listing is the word

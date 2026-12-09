@@ -285,6 +285,16 @@ returned to read-only roles.
   document has now, the inverse of what the job calls due. A document with a
   stale or missing index is absent from this channel only and is never cited
   from old text.
+- The word channel asks for every word, whatever `match` says. `match` belongs
+  to the word mode alone: a hybrid request that sends `match=any` is not
+  refused but answered as with `all`, also when the word search stands in for a
+  semantic channel that cannot run. Widening a question is the semantic
+  channel's job, and a word channel that took any word put the documents with
+  one common word of the question ahead of the one found by meaning. On the
+  pilot of 4 December 2026 (161 questions over 189 documents) the right
+  document was among the first three results for 42.9% of the questions when the
+  word channel took any word, for 67.1% when it took every word, and for 65.2%
+  with the semantic channel alone; among the first ten, 73.3%, 83.2% and 82.6%.
 - Each channel offers its best `ICS_SEMANTIC_FUSION_DEPTH` (100) documents and
   they are fused by reciprocal rank: a document scores the sum of
   `1 / (60 + rank)` over the channels that returned it. Hits the word channel
